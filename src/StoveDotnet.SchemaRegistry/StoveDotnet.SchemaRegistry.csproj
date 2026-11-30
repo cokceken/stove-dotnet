@@ -5,6 +5,7 @@
   <ItemGroup>
     <PackageReference Include="Confluent.SchemaRegistry" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+    <PackageReference Include="Testcontainers" />
     <ProjectReference Include="../StoveDotnet.Kafka/StoveDotnet.Kafka.csproj" />
   </ItemGroup>
 </Project>
