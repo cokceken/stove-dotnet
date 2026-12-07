@@ -6,6 +6,8 @@
     <PackageReference Include="Azure.Identity" />
     <PackageReference Include="Azure.Messaging.ServiceBus" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+    <PackageReference Include="Testcontainers" />
+    <PackageReference Include="Testcontainers.MsSql" />
     <PackageReference Include="Testcontainers.ServiceBus" />
     <ProjectReference Include="../StoveDotnet/StoveDotnet.csproj" />
   </ItemGroup>
