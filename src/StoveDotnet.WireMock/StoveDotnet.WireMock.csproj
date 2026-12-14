@@ -6,6 +6,7 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+    <PackageReference Include="Microsoft.IdentityModel.JsonWebTokens" VersionOverride="8.25.0" />
     <PackageReference Include="WireMock.Net.Minimal" />
     <!--
       WireMock.Net.Minimal 2.19.0 resolves Microsoft.AspNetCore.WebUtilities 2.3.0 through Microsoft.AspNetCore.Http,
