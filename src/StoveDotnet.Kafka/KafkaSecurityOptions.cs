@@ -1,5 +1,6 @@
 using System.Text;
 using Confluent.Kafka;
+using DotNet.Testcontainers.Builders;
 using Testcontainers.Kafka;
 
 namespace StoveDotnet.Kafka;
@@ -85,8 +86,8 @@ public sealed class KafkaSecurityOptions
             .WithEnvironment("KAFKA_SSL_TRUSTSTORE_TYPE", "PEM")
             .WithEnvironment("KAFKA_SSL_TRUSTSTORE_LOCATION", "/etc/stove/ca.pem")
             .WithEnvironment("KAFKA_LISTENER_NAME_PLAINTEXT_SSL_CLIENT_AUTH", Mode == KafkaSecurityMode.MutualTls ? "required" : "none")
-            .WithResourceMapping(pem, "/etc/stove/broker.pem")
-            .WithResourceMapping(File.ReadAllBytes(CaCertificateLocation!), "/etc/stove/ca.pem");
+            .WithResourceMapping(pem, FilePath.Of("/etc/stove/broker.pem"))
+            .WithResourceMapping(File.ReadAllBytes(CaCertificateLocation!), FilePath.Of("/etc/stove/ca.pem"));
         if (BrokerKeyPassword is not null) builder = builder.WithEnvironment("KAFKA_SSL_KEY_PASSWORD", BrokerKeyPassword);
         return builder;
     }
