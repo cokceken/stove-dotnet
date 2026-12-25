@@ -2,6 +2,8 @@
   <PropertyGroup><Description>Local OpenID Connect discovery, JWKS and signed test tokens for real JWT bearer validation.</Description></PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <!-- Override IdentityModel's vulnerable transitive dependency. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" />
     <PackageReference Include="Microsoft.IdentityModel.JsonWebTokens" />
     <ProjectReference Include="../StoveDotnet/StoveDotnet.csproj" />
   </ItemGroup>

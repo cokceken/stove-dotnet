@@ -129,7 +129,7 @@ public sealed class ContainerTests
     }
 
     private static ContainerBuilder Web(string body, bool log = false) => new ContainerBuilder("busybox:1.37")
-        .WithResourceMapping(System.Text.Encoding.UTF8.GetBytes(body), "/www/index.html")
+        .WithResourceMapping(System.Text.Encoding.UTF8.GetBytes(body), FilePath.Of("/www/index.html"))
         .WithCommand(log
             ? ["sh", "-c", "echo $PRIVATE_VALUE; printf '%0500d\\n' 0; exec busybox httpd -f -p 8080 -h /www"]
             : ["busybox", "httpd", "-f", "-p", "8080", "-h", "/www"])
