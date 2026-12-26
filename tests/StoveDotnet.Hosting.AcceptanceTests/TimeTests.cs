@@ -83,6 +83,29 @@ public sealed class TimeTests
         Assert.Equal(TimeSpan.FromHours(1), values[1] - values[0]);
     }
 
+    [Fact]
+    public async Task Running_clock_fires_timers_without_help_and_can_jump_ahead()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var start = new DateTimeOffset(2030, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var clock = new RunningTimeProvider(start);
+
+        // What an HTTP retry in the application does; with a FakeTimeProvider this never completes.
+        await Task.Delay(TimeSpan.FromMilliseconds(200), clock, token).WaitAsync(TimeSpan.FromSeconds(5), token);
+        Assert.InRange(clock.GetUtcNow() - start, TimeSpan.FromMilliseconds(200), TimeSpan.FromSeconds(6));
+
+        var tomorrow = Task.Delay(TimeSpan.FromDays(1), clock, token);
+        Assert.False(tomorrow.IsCompleted);
+        clock.Advance(TimeSpan.FromDays(1));
+        await tomorrow.WaitAsync(TimeSpan.FromSeconds(5), token);
+
+        clock.Dispose();
+        await Task.Delay(50, token); // A step may still be running.
+        var stopped = clock.GetUtcNow();
+        await Task.Delay(100, token);
+        Assert.Equal(stopped, clock.GetUtcNow());
+    }
+
     private static StoveBuilder Api(string name, FakeTimeProvider clock) => StoveBuilder.Create()
         .WithAspNetCoreApplication<ClockAppMarker>(name, o => o.ConfigureWebHost = web => web.ConfigureTestServices(s => s.UseStoveTime(clock)));
     private sealed record State(DateTimeOffset Now, int Ticks, bool Waiting);

@@ -37,6 +37,12 @@ public interface IStoveKafkaAsyncSerde
     /// name="T"/>.
     /// </summary>
     Task<T> DeserializeAsync<T>(byte[] data, SerializationContext context, CancellationToken cancellationToken);
+    /// <summary>
+    /// Readable text of a record value for failure reports, without knowing its type; JSON lets redaction find secrets
+    /// by field name. Return <c>null</c>, the default, or throw when there is none: the report then prints the value
+    /// if it is text and otherwise its size.
+    /// </summary>
+    Task<string?> DescribeAsync(byte[] data, SerializationContext context, CancellationToken cancellationToken) => Task.FromResult<string?>(null);
 }
 
 /// <summary>JSON serialization with System.Text.Json; the default serde.</summary>

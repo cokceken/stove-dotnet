@@ -63,6 +63,10 @@ and marked as not test-correlated. The telemetry section shows the trace tree: e
 activity source that created it, its kind and duration, and for a failed span the error type or message. Spans that
 had started but not finished when the report was built are counted below the tree.
 
+Identical calls under the same parent, such as the requests of a polling test, are printed once: `x399` after a
+line is the count, and `1.2-7ms` the range of durations. A tree longer than 300 lines is cut and followed by the failed
+spans that did not fit.
+
 The application runs in the test process, so the listener sees everything in that process. The server spans under
 the WireMock calls above come from the in-process WireMock servers. With several applications in one process, a span
 is attributed by its place in the tree, not by an application or service name.

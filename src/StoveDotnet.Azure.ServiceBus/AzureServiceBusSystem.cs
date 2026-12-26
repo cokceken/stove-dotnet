@@ -4,6 +4,9 @@ using System.Text.Json;
 using Azure.Core;
 using Azure.Messaging.ServiceBus;
 using Azure.Messaging.ServiceBus.Administration;
+using DotNet.Testcontainers.Builders;
+using DotNet.Testcontainers.Networks;
+using Testcontainers.MsSql;
 using Testcontainers.ServiceBus;
 
 namespace StoveDotnet.Azure.ServiceBus;
@@ -18,6 +21,10 @@ public sealed class AzureServiceBusSystem
     private readonly Lock _scopeGate = new();
     private readonly HashSet<string> _activeTests = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, ConcurrentDictionary<ScheduledMessage, byte>> _scheduled = new(StringComparer.Ordinal);
+    // The emulator stores its state here. Testcontainers would create both itself, but then nothing disposes them.
+    private const string SqlServerImage = "mcr.microsoft.com/mssql/server:2022-CU14-ubuntu-22.04";
+    private INetwork? _network;
+    private MsSqlContainer? _sqlServer;
     private ServiceBusContainer? _container;
     private ServiceBusClient? _client;
     private ServiceBusAdministrationClient? _administrationClient;
@@ -65,7 +72,11 @@ public sealed class AzureServiceBusSystem
         {
             if (!Options.AcceptLicenseAgreement)
                 throw new InvalidOperationException("Set AzureServiceBusOptions.AcceptLicenseAgreement = true after reviewing the Azure Service Bus emulator license.");
-            var builder = new ServiceBusBuilder(Options.Image).WithAcceptLicenseAgreement(true);
+            _network = new NetworkBuilder().Build();
+            _sqlServer = new MsSqlBuilder(SqlServerImage).WithNetwork(_network).WithNetworkAliases(ServiceBusBuilder.DatabaseNetworkAlias).Build();
+            // Starting the emulator starts the network and SQL Server first.
+            var builder = new ServiceBusBuilder(Options.Image).WithAcceptLicenseAgreement(true)
+                .WithMsSqlContainer(_network, _sqlServer, ServiceBusBuilder.DatabaseNetworkAlias);
             _container = (Options.ConfigureContainer?.Invoke(builder) ?? builder).Build();
             await _container.StartAsync(cancellationToken).ConfigureAwait(false);
             connectionString = _container.GetConnectionString();
@@ -201,7 +212,9 @@ public sealed class AzureServiceBusSystem
             () => _setupContext is not null && Options.Cleanup is not null
                 ? new ValueTask(Options.Cleanup(_setupContext, CancellationToken.None)) : ValueTask.CompletedTask,
             () => _client?.DisposeAsync() ?? ValueTask.CompletedTask,
-            () => _container?.DisposeAsync() ?? ValueTask.CompletedTask).ConfigureAwait(false);
+            () => _container?.DisposeAsync() ?? ValueTask.CompletedTask,
+            () => _sqlServer?.DisposeAsync() ?? ValueTask.CompletedTask,
+            () => _network?.DisposeAsync() ?? ValueTask.CompletedTask).ConfigureAwait(false);
     }
 
     private sealed record ScheduledMessage(string Entity, long SequenceNumber);

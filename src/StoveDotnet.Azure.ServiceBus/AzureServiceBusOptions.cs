@@ -33,7 +33,10 @@ public sealed class AzureServiceBusOptions : SystemOptions<AzureServiceBusExpose
     public string Image { get; set; } = "mcr.microsoft.com/azure-messaging/servicebus-emulator:2.0.0";
     /// <summary>Must be explicitly enabled before using the managed emulator.</summary>
     public bool AcceptLicenseAgreement { get; set; }
-    /// <summary>Further emulator container customization.</summary>
+    /// <summary>
+    /// Further emulator container customization. Stove owns the SQL Server the emulator needs; one attached here with
+    /// <c>WithMsSqlContainer</c> is used instead and stays yours to dispose.
+    /// </summary>
     public Func<ServiceBusBuilder, ServiceBusBuilder>? ConfigureContainer { get; set; }
     /// <summary>
     /// Customizes Stove's own client (transport, retries) before it connects. It does not configure the

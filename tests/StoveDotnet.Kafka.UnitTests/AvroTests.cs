@@ -48,6 +48,19 @@ public sealed class AvroTests
     }
 
     [Fact]
+    public async Task Values_are_described_as_json_without_knowing_their_type()
+    {
+        using var server = Registry();
+        using var client = new CachedSchemaRegistryClient(new SchemaRegistryConfig { Url = server.Url });
+        var serde = new AvroKafkaSerde(() => client);
+        var context = new SerializationContext(MessageComponentType.Value, "orders");
+        var token = TestContext.Current.CancellationToken;
+        var bytes = await serde.SerializeAsync(new GeneratedEvent { Id = "typed" }, context, token);
+        Assert.Equal("{\"Id\":\"typed\"}", await serde.DescribeAsync(bytes, context, token));
+        await Assert.ThrowsAsync<InvalidDataException>(() => serde.DescribeAsync("{}"u8.ToArray(), context, token));
+    }
+
+    [Fact]
     public async Task Setup_migration_registers_generated_schema_under_explicit_subject()
     {
         using var server = Registry();

@@ -118,4 +118,7 @@ For `Record`, register the full Avro record name; for `TopicRecord`, register `t
 client. The serde does not dispose that client. Its `IStoveKafkaAsyncSerde` interface carries topic context and a
 cancellation token. `KafkaOptions.AsyncSerde`, when set, takes precedence over the synchronous `Serde`.
 `Peek<T>` is asynchronous because registry-backed formats may fetch a schema while decoding.
+Failure reports show Avro values as JSON, so redaction works on their field names. Values Stove cannot decode are shown by
+size. A custom `IStoveKafkaAsyncSerde` can implement `DescribeAsync` to do the same for its format.
+
 The built-in Avro path uses the schema-ID-prefixed wire format, rather than header-based schema identification.
