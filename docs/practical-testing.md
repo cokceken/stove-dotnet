@@ -146,6 +146,17 @@ builder.WithAspNetCoreApplication<Program>("api", o =>
 t.Clock("api").Advance(TimeSpan.FromMinutes(5));
 ```
 
+**A `FakeTimeProvider` stands still until the test advances it, for everything that uses the application's
+`TimeProvider`.** That includes the .NET HTTP resilience handlers (`AddStandardResilienceHandler`): one failed call then
+waits forever for its retry, and no timeout ends it. If the application has such code, use `RunningTimeProvider`. It
+is a `FakeTimeProvider` that runs with real time and can still jump ahead. Dispose it after Stove:
+
+```csharp
+var clock = new RunningTimeProvider();       // or a start time
+// ... s.UseStoveTime(clock) as above; later, inside a test:
+t.Clock("api").Advance(TimeSpan.FromDays(7));
+```
+
 The fixture creates and owns the clock. `UseStoveTime` explicitly replaces `TimeProvider` registrations; it is never
 enabled automatically. Pass the same instance to hosts that must share time, or create separate instances per host or
 isolated fixture. No clock is silently reset between tests. Tests that mutate a shared clock must be serialized; tests

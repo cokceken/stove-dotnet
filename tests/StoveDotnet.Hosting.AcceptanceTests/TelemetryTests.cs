@@ -108,4 +108,40 @@ public sealed class TelemetryTests
             """.ReplaceLineEndings(),
             tree);
     }
+
+    private static SpanRecord Polled(int i, string id, string? parent, string name, bool failed = false) =>
+        new("t", id, parent, name, "Server", "svc", DateTimeOffset.UnixEpoch.AddSeconds(i), DateTimeOffset.UnixEpoch.AddSeconds(i).AddMilliseconds(1 + i % 4),
+            failed ? SpanStatus.Error : SpanStatus.Unset, null, new Dictionary<string, object?>(), []);
+
+    [Fact]
+    public void Repeated_calls_are_rendered_once_with_their_count()
+    {
+        var spans = new List<SpanRecord> { Polled(0, "place", null, "POST /orders") };
+        for (var i = 1; i <= 400; i++)
+        {
+            spans.Add(Polled(i, $"poll{i}", null, "GET /orders/1", failed: i == 200));
+            spans.Add(Polled(i, $"sql{i}", $"poll{i}", "postgresql"));
+        }
+
+        Assert.Equal(
+            """
+            [ok] POST /orders (svc, Server, 1ms)
+            [ok] GET /orders/1 (svc, Server, 1-4ms) x399
+            `-- [ok] postgresql (svc, Server, 2ms)
+            [x] GET /orders/1 (svc, Server, 1ms)
+            `-- [ok] postgresql (svc, Server, 1ms)
+            """.ReplaceLineEndings(),
+            TraceTreeRenderer.Render(spans));
+    }
+
+    [Fact]
+    public void Long_traces_are_cut_but_keep_their_failed_spans()
+    {
+        var lines = TraceTreeRenderer.Render([.. Enumerable.Range(0, 1000).Select(i => Polled(i, $"s{i}", null, $"GET /items/{i}", failed: i == 900))])
+            .Split(Environment.NewLine);
+
+        Assert.Equal(302, lines.Length);
+        Assert.Equal("(700 more lines not shown, 1 of them failed)", lines[300]);
+        Assert.Equal("  [x] GET /items/900 (svc, Server, 1ms)", lines[301]);
+    }
 }

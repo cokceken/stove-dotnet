@@ -1,6 +1,8 @@
 using System.Net;
 using Azure.Core;
 using Azure.Messaging.ServiceBus;
+using Docker.DotNet.Models;
+using DotNet.Testcontainers.Configurations;
 using StoveDotnet.AspNetCore;
 using StoveDotnet.Http;
 using Xunit;
@@ -31,6 +33,37 @@ public sealed class AzureServiceBusConfigurationTests
             Assert.Null(t.AzureServiceBus().ExposedConfiguration.ConnectionString);
             return Task.CompletedTask;
         });
+    }
+
+    [Fact]
+    public async Task Disposal_removes_the_emulator_its_sql_server_and_their_network()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var label = Guid.NewGuid().ToString("N");
+        using var docker = TestcontainersSettings.OS.DockerEndpointAuthConfig.GetDockerClientBuilder().Build();
+        IList<string> containers;
+        string network;
+        await using (await StoveBuilder.Create().WithAzureServiceBus(o =>
+        {
+            o.AcceptLicenseAgreement = true;
+            o.ConfigureContainer = b => b.WithLabel("stove.test", label);
+        }).StartAsync(token))
+        {
+            var emulator = Assert.Single(await docker.Containers.ListContainersAsync(Filter("label", $"stove.test={label}"), token));
+            network = Assert.Single(emulator.NetworkSettings!.Networks).Value.NetworkID;
+            containers = [.. (await docker.Containers.ListContainersAsync(Filter("network", network), token)).Select(c => c.ID)];
+            Assert.Equal(2, containers.Count);
+        }
+
+        var left = await docker.Containers.ListContainersAsync(new ContainersListParameters { All = true }, token);
+        Assert.DoesNotContain(left, c => containers.Contains(c.ID));
+        Assert.DoesNotContain(await docker.Networks.ListNetworksAsync(cancellationToken: token), n => n.ID == network);
+
+        static ContainersListParameters Filter(string name, string value) => new()
+        {
+            All = true,
+            Filters = new Dictionary<string, IDictionary<string, bool>> { [name] = new Dictionary<string, bool> { [value] = true } },
+        };
     }
 
     private sealed class StubTokenCredential : TokenCredential
