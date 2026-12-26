@@ -79,6 +79,19 @@ public sealed class KafkaFeatureTests
             await t.Kafka().ShouldBePublished<GeneratedEvent>(m => m.Value.Id == "native");
             Assert.Equal(2, (await t.Kafka().Peek<GeneratedEvent>("orders")).Count);
         }, TestContext.Current.CancellationToken);
+
+        var failure = await Assert.ThrowsAsync<StoveTestFailedException>(() => stove.Test(async t =>
+        {
+            await t.Kafka().Publish("orders", new GeneratedEvent { Id = "readable" });
+            using var producer = new ProducerBuilder<string, byte[]>(new ProducerConfig { BootstrapServers = t.Kafka().ExposedConfiguration.BootstrapServers }).Build();
+            var headers = new Headers { { StoveHeaders.TestId, System.Text.Encoding.UTF8.GetBytes(t.TestId) } };
+            await producer.ProduceAsync("orders", new Message<string, byte[]> { Key = "poison", Value = [0, 1, 2], Headers = headers }, t.CancellationToken);
+            await t.Kafka().ShouldBePublished<GeneratedEvent>(m => m.Value.Id == "absent", TimeSpan.FromSeconds(3));
+        }, TestContext.Current.CancellationToken));
+        // Once in the message of the assertion and once in the report's Kafka section.
+        Assert.Equal(2, System.Text.RegularExpressions.Regex.Count(failure.Message, @"orders@\d+ \{""Id"":""readable""\}|value=\{""Id"":""readable""\}"));
+        Assert.Contains("value=(3 bytes, not text)", failure.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain('\0', failure.Message);
     }
 
     private sealed class RegistryStartupApplication : IApplicationUnderTest, IApplicationContext, IServiceProvider

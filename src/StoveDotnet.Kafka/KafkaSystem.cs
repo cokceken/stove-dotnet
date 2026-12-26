@@ -16,6 +16,7 @@ namespace StoveDotnet.Kafka;
 /// </summary>
 public sealed class KafkaSystem : ExposingSystem<KafkaOptions, KafkaExposedConfiguration>, IRunAware, IFailureDetailsProvider, ITestScopeAware
 {
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
     private readonly ScopedMessageBuffer<ObservedRecord> _store;
     private readonly CancellationTokenSource _stopping = new();
     private static readonly TimeSpan MinimumOffsetWait = TimeSpan.FromMilliseconds(250);
@@ -285,20 +286,22 @@ public sealed class KafkaSystem : ExposingSystem<KafkaOptions, KafkaExposedConfi
         MatchingAsync<T>(StoveTestContext.Require(), record => topic is null || record.Topic == topic, _ => true);
 
     /// <inheritdoc />
-    public Task<FailureDetails?> DescribeAsync(StoveTestContext test, CancellationToken cancellationToken)
+    public async Task<FailureDetails?> DescribeAsync(StoveTestContext test, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(test);
         var snapshot = _store.Inspect(test);
         var records = snapshot.Records;
         var content = new StringBuilder().AppendLine(CultureInfo.InvariantCulture, $"Messages observed ({records.Count}):");
         if (snapshot.Error is not null) content.AppendLine(snapshot.Error);
+        using var limit = DescriptionLimit(cancellationToken);
         foreach (var record in records.TakeLast(50))
         {
+            var value = await DescribeValue(test, record, limit.Token).ConfigureAwait(false);
             content.AppendLine(CultureInfo.InvariantCulture,
-                $"  {record.Topic}[{record.Partition}]@{record.Offset} key={record.KeyAsString ?? "(null)"} value={Truncate(test, record.ValueAsString)}");
+                $"  {record.Topic}[{record.Partition}]@{record.Offset} key={TextOrSize(record.Key)} value={value}");
         }
 
-        return Task.FromResult<FailureDetails?>(new FailureDetails(Name is null ? "kafka" : $"kafka '{Name}'", content.ToString().TrimEnd()));
+        return new FailureDetails(Name is null ? "kafka" : $"kafka '{Name}'", content.ToString().TrimEnd());
     }
 
     private async Task<ObservedMessage<T>> WaitForMessage<T>(
@@ -318,7 +321,8 @@ public sealed class KafkaSystem : ExposingSystem<KafkaOptions, KafkaExposedConfi
                 return match is not null;
             },
             timeout ?? Options.DefaultTimeout,
-            () => $"no {typeof(T).Name} matching the condition was {expectation}. {DescribeObserved(test)}",
+            // The description callback is synchronous. This runs once, after the wait has failed, and is time-limited.
+            () => $"no {typeof(T).Name} matching the condition was {expectation}. {Task.Run(() => DescribeObserved(test)).GetAwaiter().GetResult()}",
             _store.Changed,
             cancellationToken: test.CancellationToken).ConfigureAwait(false);
         return match!;
@@ -362,12 +366,61 @@ public sealed class KafkaSystem : ExposingSystem<KafkaOptions, KafkaExposedConfi
 
     private IEnumerable<ObservedRecord> Owned(StoveTestContext test) => _store.Snapshot(test);
 
-    private string DescribeObserved(StoveTestContext test)
+    private async Task<string> DescribeObserved(StoveTestContext test)
     {
         var records = Owned(test).ToList();
-        return records.Count == 0
-            ? "No messages were observed for this test."
-            : "Observed: " + string.Join("; ", records.TakeLast(10).Select(r => $"{r.Topic}@{r.Offset} {Truncate(test, r.ValueAsString)}"));
+        if (records.Count == 0) return "No messages were observed for this test.";
+        using var limit = DescriptionLimit(CancellationToken.None);
+        var described = new List<string>();
+        foreach (var r in records.TakeLast(10))
+        {
+            described.Add($"{r.Topic}@{r.Offset} {await DescribeValue(test, r, limit.Token).ConfigureAwait(false)}");
+        }
+
+        return "Observed: " + string.Join("; ", described);
+    }
+
+    // Decoding may ask the schema registry. When that is slow or down, the report falls back to sizes.
+    private static CancellationTokenSource DescriptionLimit(CancellationToken cancellationToken)
+    {
+        var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(TimeSpan.FromSeconds(2));
+        return limit;
+    }
+
+    private async Task<string> DescribeValue(StoveTestContext test, ObservedRecord record, CancellationToken cancellationToken)
+    {
+        if (record.Value is not { } value) return "(null)";
+        string? text = null;
+        if (Options.AsyncSerde is { } serde)
+        {
+            try
+            {
+                text = await serde.DescribeAsync(value, new SerializationContext(MessageComponentType.Value, record.Topic), cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // Not in the serde's format, or its schema cannot be read right now.
+            }
+        }
+
+        return Truncate(test, text ?? TextOrSize(value));
+    }
+
+    private static string TextOrSize(byte[]? data)
+    {
+        if (data is null) return "(null)";
+        try
+        {
+            var text = StrictUtf8.GetString(data);
+            if (!text.Any(c => char.IsControl(c) && c is not ('\t' or '\r' or '\n'))) return text;
+        }
+        catch (DecoderFallbackException)
+        {
+            // Binary.
+        }
+
+        return $"({data.Length} bytes, not text)";
     }
 
     private async Task<IReadOnlyList<string>> ConsumerGroups(string? requested, CancellationToken cancellationToken)
@@ -483,9 +536,8 @@ public sealed class KafkaSystem : ExposingSystem<KafkaOptions, KafkaExposedConfi
         return config;
     }
 
-    private static string Truncate(StoveTestContext test, string? value)
+    private static string Truncate(StoveTestContext test, string value)
     {
-        if (value is null) return "(null)";
         var safe = test.Redact(value);
         return safe.Length <= 200 ? safe : string.Concat(safe.AsSpan(0, 200), "...");
     }
