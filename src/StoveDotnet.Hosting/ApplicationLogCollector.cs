@@ -52,7 +52,8 @@ public sealed class ApplicationLogCollector : ILoggerProvider, IFailureDetailsPr
     public void AttachStartupLogs(Exception startFailure)
     {
         ArgumentNullException.ThrowIfNull(startFailure);
-        var entries = _entries.Where(e => e.TraceId is null).ToArray();
+        // No test runs yet, so nothing here belongs to one, whether or not the application was tracing its own startup.
+        var entries = _entries.Where(e => e.Level >= LogLevel.Warning).ToArray();
         if (entries.Length == 0 || startFailure.Data.IsReadOnly) return;
         var content = new StringBuilder().AppendLine("Application warnings and errors before the failure:");
         Append(content, entries, MaxUncorrelatedLines);

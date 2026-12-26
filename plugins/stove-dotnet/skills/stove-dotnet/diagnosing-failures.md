@@ -48,7 +48,8 @@ Read it top-down:
 4. **Module sections** list what each system saw for this test:
    - HTTP requests the test sent, with status and a bounded, redacted response body (the body of a 4xx is usually
      the explanation). Present whichever assertion library failed; the latest 20 exchanges are kept;
-   - WireMock requests with status, `matched`/`UNMATCHED` and bodies;
+   - WireMock requests with status, `matched`/`UNMATCHED` and bodies; identical ones once with their count (`x12`), at
+     most the latest 50 different ones;
    - Kafka messages with topic, offset, key and value.
 
 `StoveTimeoutException` messages describe what was observed when the wait ended (messages seen, committed offsets,

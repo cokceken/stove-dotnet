@@ -1,7 +1,10 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Net.NetworkInformation;
 using System.Text;
 using StoveDotnet.WireMock;
+using WireMock.Settings;
+using WireMock.Types;
 using Xunit;
 
 namespace StoveDotnet.Hosting.AcceptanceTests;
@@ -20,6 +23,69 @@ public sealed class WireMockHelperTests(InProcessStoveFixture fixture)
     [InlineData("/v1.0/items(1)", "/v1.0/items(1)", true)]
     public void Path_templates_match_like_openapi(string template, string path, bool expected) =>
         Assert.Equal(expected, PathTemplate.Parse(template).IsMatch(path));
+
+    [Theory]
+    [InlineData("/stock?id=5")]
+    [InlineData("/stock#top")]
+    [InlineData("stock/{id}")]
+    [InlineData("{id}")]
+    [InlineData("http://localhost/stock")]
+    public Task Paths_that_can_never_match_are_rejected(string path) => _stove.Test(async t =>
+    {
+        // Otherwise the stub silently never answers, and the absence assertion passes whatever the application does.
+        var wireMock = t.WireMock("downstream");
+        Assert.Throws<ArgumentException>(() => wireMock.MockGet(path));
+        await Assert.ThrowsAsync<ArgumentException>(() => wireMock.ShouldNotHaveBeenCalled("GET", path));
+    }, TestContext.Current.CancellationToken);
+
+    public static TheoryData<string, Action<WireMockServerSettings>?, string, string> ListenerCases => new()
+    {
+        { "default", null, "http", "127.0.0.1" },
+        { "ssl", s => s.UseSSL = true, "https", "127.0.0.1" },
+        { "https scheme", s => s.HostingScheme = HostingScheme.Https, "https", "127.0.0.1" },
+        { "both schemes", s => s.HostingScheme = HostingScheme.HttpAndHttps, "http", "127.0.0.1" },
+        { "own urls", s => s.Urls = ["http://[::1]:0"], "http", "::1" },
+    };
+
+    [Theory]
+    [MemberData(nameof(ListenerCases), DisableDiscoveryEnumeration = true)]
+    public async Task Server_is_reachable_from_this_machine_only_unless_urls_are_set(
+        string name, Action<WireMockServerSettings>? configure, string scheme, string address)
+    {
+        // Listening on every interface exposes the fake to the network, and makes Windows Firewall ask about each new
+        // test executable.
+        await using var stove = await StoveBuilder.Create().WithWireMock(name, o => o.ConfigureSettings = configure)
+            .StartAsync(TestContext.Current.CancellationToken);
+        await stove.Test(t =>
+        {
+            var server = t.WireMock(name);
+            Assert.Equal(scheme, server.ExposedConfiguration.BaseUrl.Scheme);
+            var listeners = IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners()
+                .Where(l => server.Server.Ports.Contains(l.Port)).ToList();
+            Assert.NotEmpty(listeners);
+            Assert.All(listeners, l => Assert.Equal(IPAddress.Parse(address), l.Address));
+            return Task.CompletedTask;
+        }, TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task Repeated_and_numerous_requests_do_not_flood_the_report()
+    {
+        var failure = await Assert.ThrowsAsync<StoveTestFailedException>(() => _stove.Test(async t =>
+        {
+            var wireMock = t.WireMock("downstream");
+            wireMock.MockGet("/flood/{id}");
+            using var client = new HttpClient { BaseAddress = wireMock.ExposedConfiguration.BaseUrl };
+            for (var i = 0; i < 40; i++) await client.GetAsync("/flood/polled", t.CancellationToken);
+            for (var i = 0; i < 80; i++) await client.GetAsync($"/flood/{i}", t.CancellationToken);
+            throw new InvalidOperationException("failed");
+        }, TestContext.Current.CancellationToken));
+
+        var report = Assert.Single(failure.Details, d => d.Title == "wiremock 'downstream'").Content;
+        Assert.Contains("Requests received (120):", report, StringComparison.Ordinal);
+        Assert.Contains("/flood/79 ", report, StringComparison.Ordinal);
+        Assert.InRange(report.Split('\n').Length, 2, 60);
+    }
 
     [Fact]
     public void Path_templates_extract_parameters()

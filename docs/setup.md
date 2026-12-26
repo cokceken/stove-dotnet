@@ -1,7 +1,8 @@
 # Environment setup and lifecycle
 
-One `StoveBuilder` describes the dependencies and applications of a test run. Start it once from your test framework's
-once-per-run hook (see [test frameworks](test-frameworks.md)) and dispose it from the matching teardown hook.
+One `StoveBuilder` describes the dependencies and applications of a test run. A builder starts one environment; create
+a new one for another. Start it once from your test framework's once-per-run hook (see
+[test frameworks](test-frameworks.md)) and dispose it from the matching teardown hook.
 
 ```csharp
 Stove = await StoveBuilder.Create()

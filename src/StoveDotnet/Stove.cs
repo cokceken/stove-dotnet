@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Text;
@@ -41,6 +42,9 @@ public sealed class Stove : IAsyncDisposable
     internal async Task StartAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        // Background services keep the activity that is current when they start. One of the test runner would become the
+        // parent of everything they do for the life of the environment. The caller's own activity is unaffected.
+        Activity.Current = null;
         _startupOrder = SystemStartup.Order(_registry.All);
         var starts = new Dictionary<IPluggedSystem, Task>();
         foreach (var system in _startupOrder)

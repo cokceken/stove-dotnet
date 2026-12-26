@@ -134,6 +134,17 @@ public sealed class AzureServiceBusTests(AzureServiceBusFixture fixture) : IClas
     });
 
     [Fact]
+    public Task A_message_of_another_type_stays_available() => fixture.Stove.Test(async t =>
+    {
+        var queue = t.AzureServiceBus().Queue("test-output");
+        await queue.Publish("not a work item");
+        await Assert.ThrowsAsync<StoveAssertionException>(() => queue.Receive<Work>());
+        await using var delivery = await queue.Receive<string>();
+        Assert.Equal("not a work item", delivery.Value);
+        await delivery.Complete();
+    });
+
+    [Fact]
     public Task Topic_messages_can_be_received_from_a_subscription() => fixture.Stove.Test(async t =>
     {
         var expected = new Work(Guid.NewGuid().ToString("N"), "topic");

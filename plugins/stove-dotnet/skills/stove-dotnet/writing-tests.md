@@ -172,9 +172,12 @@ reqs[0].BodyAs<T>(); reqs[0].PathParameters["id"]; reqs[0].QueryValue("page"); r
 ```
 
 - **Paths.** `path` is an exact path or an OpenAPI template: `{name}` matches one segment and `{name+}` matches the rest,
-  including slashes. Matching ignores case.
+  including slashes. Matching ignores case. It starts with `/` and has no query string (that throws): any query matches.
+  To match on one, use `Stub(req => req.WithPathTemplate("/items").WithParam("page", "2").UsingGet(), ...)`.
 - **Response bodies.** A `string` body is sent as-is. Other objects are serialized to JSON with the
   `application/json` content type.
+- **Address.** The server listens on `127.0.0.1` only. For an app in a container, set
+  `o.ConfigureSettings = s => s.Urls = ["http://*:0"]` and map the host's address (such as `host.docker.internal`) with `c.Port`.
 - **Stub lifetime.** Stubs registered in a test are deleted when it ends. The newest matching stub wins in WireMock.Net
   when several match.
 

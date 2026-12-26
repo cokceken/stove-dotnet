@@ -61,6 +61,29 @@ public sealed class ClientAndStartupIsolationTests(InProcessStoveFixture fixture
         }
     }
 
+    [Fact]
+    public async Task Startup_logs_written_inside_a_trace_are_part_of_the_startup_error()
+    {
+        var error = await Assert.ThrowsAsync<StoveStartupException>(() => StoveBuilder.Create().WithAspNetCoreApplication<Program>(o =>
+        {
+            o.Configuration["TestApp:Greeting"] = "hello";
+            o.ConfigureWebHost = web => web.ConfigureServices(s => s.AddHostedService<TracedStartupFailure>());
+        }).StartAsync(TestContext.Current.CancellationToken));
+        Assert.Contains("the schema is out of date", error.Message, StringComparison.Ordinal);
+    }
+
+    private sealed class TracedStartupFailure(Microsoft.Extensions.Logging.ILogger<TracedStartupFailure> logger) : IHostedService
+    {
+        public Task StartAsync(CancellationToken cancellationToken)
+        {
+            using var activity = new Activity("migrate").Start();
+            Microsoft.Extensions.Logging.LoggerExtensions.LogWarning(logger, "the schema is out of date");
+            throw new InvalidOperationException("cannot start");
+        }
+
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
     private sealed class HangingService(bool honorsCancellation, Task release) : IHostedService
     {
         private readonly TaskCompletionSource _starting = new(TaskCreationOptions.RunContinuationsAsynchronously);

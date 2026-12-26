@@ -47,7 +47,7 @@
       release. For an intended break: dotnet pack -p:GenerateCompatibilitySuppressionFile=true, and note it in the
       release notes. A new package has no such release yet and clears this property in its project file.
     -->
-    <PackageValidationBaselineVersion>0.2.0</PackageValidationBaselineVersion>
+    <PackageValidationBaselineVersion>0.3.0</PackageValidationBaselineVersion>
 
     <!-- Version comes from the git tag (v0.1.0-preview.1 -> 0.1.0-preview.1); untagged builds get a preview version. -->
     <MinVerTagPrefix>v</MinVerTagPrefix>

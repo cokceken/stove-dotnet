@@ -121,6 +121,36 @@ public sealed class LifecycleTests
         Assert.Equal([first, second], error.InnerExceptions);
     }
 
+    [Fact]
+    public async Task A_builder_starts_only_one_environment()
+    {
+        var starts = 0;
+        var builder = StoveBuilder.Create().WithSystem(new LifecycleSystem(null, _ => { starts++; return Task.CompletedTask; }, () => ValueTask.CompletedTask));
+        await using var stove = await builder.StartAsync(TestContext.Current.CancellationToken);
+
+        // The systems are registered instances: starting them again would replace, and leak, their running containers.
+        await Assert.ThrowsAsync<InvalidOperationException>(() => builder.StartAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(1, starts);
+        await stove.Test(_ => Task.CompletedTask, TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task The_environment_does_not_inherit_the_trace_of_the_code_that_starts_it()
+    {
+        var seen = new List<System.Diagnostics.Activity?>();
+        using var ambient = new System.Diagnostics.Activity("test runner").Start();
+        await using var stove = await StoveBuilder.Create()
+            .WithSystem(new LifecycleSystem(null, _ => { seen.Add(System.Diagnostics.Activity.Current); return Task.CompletedTask; }, () => ValueTask.CompletedTask))
+            .WithApplication(null, new TestApplication(() => ValueTask.CompletedTask), new ApplicationOptions
+            {
+                ReadyAsync = (_, _) => { seen.Add(System.Diagnostics.Activity.Current); return Task.CompletedTask; },
+            })
+            .StartAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal([null, null], seen);
+        Assert.Same(ambient, System.Diagnostics.Activity.Current);
+    }
+
     private sealed class LifecycleSystem(string? name, Func<CancellationToken, Task> start, Func<ValueTask> stop) : IPluggedSystem, IRunAware
     {
         public string? Name => name;

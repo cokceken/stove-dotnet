@@ -122,6 +122,14 @@ public sealed class ContainerTests
         Assert.DoesNotContain("container-secret", safe.ToString(), StringComparison.Ordinal);
         options.MaxLogLength = 80;
         Assert.Contains("[truncated]", (await Fail()).Message, StringComparison.Ordinal);
+        // The cut falls inside the value, so the name that marks it as a secret is already gone.
+        options.RedactLogs = null;
+        for (var length = 530; length <= 570; length += 5)
+        {
+            options.MaxLogLength = length;
+            Assert.DoesNotContain("hunter2", (await Fail()).ToString(), StringComparison.Ordinal);
+        }
+
         options.RedactLogs = _ => throw new InvalidOperationException("container-secret");
         var closed = await Fail();
         Assert.Contains("[redaction failed]", closed.Message, StringComparison.Ordinal);
@@ -131,7 +139,7 @@ public sealed class ContainerTests
     private static ContainerBuilder Web(string body, bool log = false) => new ContainerBuilder("busybox:1.37")
         .WithResourceMapping(System.Text.Encoding.UTF8.GetBytes(body), FilePath.Of("/www/index.html"))
         .WithCommand(log
-            ? ["sh", "-c", "echo $PRIVATE_VALUE; printf '%0500d\\n' 0; exec busybox httpd -f -p 8080 -h /www"]
+            ? ["sh", "-c", "echo $PRIVATE_VALUE password=hunter2hunter2; printf '%0500d\\n' 0; exec busybox httpd -f -p 8080 -h /www"]
             : ["busybox", "httpd", "-f", "-p", "8080", "-h", "/www"])
         .WithPortBinding(8080, true)
         .WithWaitStrategy(Wait.ForUnixContainer().UntilHttpRequestIsSucceeded(r => r.ForPort(8080).ForPath("/")));
