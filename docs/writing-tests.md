@@ -38,7 +38,8 @@ public Task Marks_order_paid_when_payment_completed_is_consumed() => stove.Test(
   - `ShouldBePublished<T>` waits until a matching message appears on any topic. Stove tails every topic with its own
     consumer.
   - `ShouldNotBePublished<T>(condition, within, topic)` observes for the full interval and fails on a matching message.
-    This means no matching message was observed during that window; it cannot rule out later delivery or observer lag.
+    It then waits until Stove has read everything the broker held when the window closed, and fails if it cannot. It
+    cannot rule out later delivery.
   - `ShouldBeConsumed<T>` waits until a consumer group has committed past the matching message.
   - `ShouldBeFailed<T>` waits until a matching message appears on an error topic (`.error` or `.DLT` by default).
   - `Peek<T>` returns retained messages of the current test observed so far.
@@ -59,8 +60,10 @@ public Task Marks_order_paid_when_payment_completed_is_consumed() => stove.Test(
   - `Stub(request => ..., response => ...)` uses WireMock.Net's own builders; `request.WithPathTemplate(...)` is
     available there.
   - `Requests(method?, path?)` returns `RecordedRequest`s with `BodyAs<T>()`, `PathParameters`, `Query` and `Headers`.
-  - `ShouldHaveBeenCalled(method, path, times, within?)` waits for the requests (5 seconds by default) and returns
-    them; `ShouldNotHaveBeenCalled` checks once.
+  - `ShouldHaveBeenCalled(method, path, times, within?)` checks the exact number of calls made so far and returns them;
+    `ShouldNotHaveBeenCalled(method, path)` checks that there were none. Neither waits, so placed after an awaited
+    operation they prove the call was part of it. For work the application does in the background, pass `within`: the
+    first then waits for the calls to arrive, the second watches the whole interval.
   - `path` is an exact path or an OpenAPI template: `/stock/{productId}`, or `/{bucket}/{key+}` for the rest of the path.
   - `Server` gives raw access.
   - Stubs created in a test are removed when the test ends.

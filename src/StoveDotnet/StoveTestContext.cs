@@ -89,6 +89,16 @@ public sealed class StoveTestContext
         return activity.Start();
     }
 
+    /// <summary>
+    /// Removes secrets from text according to <see cref="StoveOptions.Redaction"/>. Module authors: failure details are
+    /// redacted by Stove; use this for exception messages, and before cutting a long value short.
+    /// </summary>
+    public string Redact(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        return Stove.Redaction.Apply(text);
+    }
+
     /// <summary>Headers that tie a request or message to this test.</summary>
     public IEnumerable<KeyValuePair<string, string>> CorrelationHeaders()
     {

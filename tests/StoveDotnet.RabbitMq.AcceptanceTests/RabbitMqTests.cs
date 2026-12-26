@@ -92,8 +92,8 @@ public sealed class RabbitMqTests(RabbitFixture fixture) : IClassFixture<RabbitF
     [Fact]
     public Task Mandatory_unroutable_publish_fails() => fixture.Stove.Test(async t =>
     {
-        var error = await Assert.ThrowsAsync<PublishReturnException>(() => t.RabbitMq("Primary").Publish("orders", "unbound", new TestWork("unroutable", "hello")));
-        Assert.Contains("NO_ROUTE", error.Message, StringComparison.Ordinal);
+        var error = await Assert.ThrowsAnyAsync<PublishException>(() => t.RabbitMq("Primary").Publish("orders", "unbound", new TestWork("unroutable", "hello")));
+        Assert.True(error.IsReturn);
     });
 
     [Fact]

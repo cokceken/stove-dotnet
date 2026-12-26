@@ -31,6 +31,29 @@ public sealed class WireMockHelperTests(InProcessStoveFixture fixture)
     }
 
     [Fact]
+    public async Task Secrets_are_left_out_of_wiremock_output_but_not_of_the_recorded_data()
+    {
+        var failure = await Assert.ThrowsAsync<StoveTestFailedException>(() => _stove.Test(async t =>
+        {
+            var wireMock = t.WireMock("downstream");
+            wireMock.MockPost("/secrets");
+            using var client = new HttpClient { BaseAddress = wireMock.ExposedConfiguration.BaseUrl };
+            await client.PostAsJsonAsync("/secrets?api_key=hunter2", new { cardNumber = "hunter2", amount = 5 }, t.CancellationToken);
+
+            var request = Assert.Single(wireMock.Requests("POST", "/secrets"));
+            Assert.Equal("hunter2", request.QueryValue("api_key"));
+            Assert.Contains("hunter2", request.Body!, StringComparison.Ordinal);
+            Assert.DoesNotContain("hunter2", request.ToString(), StringComparison.Ordinal);
+            Assert.DoesNotContain("hunter2", Assert.Throws<InvalidOperationException>(() => request.BodyAs<int>()).Message, StringComparison.Ordinal);
+            await wireMock.ShouldHaveBeenCalled("POST", "/secrets", times: 2, within: TimeSpan.FromMilliseconds(50));
+        }, TestContext.Current.CancellationToken));
+
+        Assert.DoesNotContain("hunter2", failure.ToString(), StringComparison.Ordinal);
+        Assert.Contains("api_key=[redacted]", failure.InnerException!.Message, StringComparison.Ordinal);
+        Assert.Contains("\"amount\":5", failure.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public Task Templated_stubs_record_requests_with_parameters_and_bodies() => _stove.Test(async t =>
     {
         var wireMock = t.WireMock("downstream");
@@ -47,6 +70,35 @@ public sealed class WireMockHelperTests(InProcessStoveFixture fixture)
         Assert.Empty(wireMock.Requests("GET"));
         await Assert.ThrowsAsync<StoveAssertionException>(() => wireMock.ShouldHaveBeenCalled("POST", "/accounts/{accountId}/charges", times: 2, within: TimeSpan.FromMilliseconds(200)));
     });
+
+    [Fact]
+    public Task Call_assertions_check_now_and_wait_only_when_asked() => _stove.Test(async t =>
+    {
+        var wireMock = t.WireMock("downstream");
+        wireMock.MockPost("/background");
+        using var client = new HttpClient { BaseAddress = wireMock.ExposedConfiguration.BaseUrl };
+        async Task CallLater()
+        {
+            await Task.Delay(300, t.CancellationToken);
+            await client.PostAsync("/background", null, t.CancellationToken);
+        }
+
+        var first = CallLater();
+        await wireMock.ShouldNotHaveBeenCalled("POST", "/background");
+        var early = await Assert.ThrowsAsync<StoveAssertionException>(() => wireMock.ShouldHaveBeenCalled("POST", "/background"));
+        Assert.Contains("'within'", early.Message, StringComparison.Ordinal);
+        Assert.False(first.IsCompleted, "The assertions waited for the background call.");
+        await wireMock.ShouldHaveBeenCalled("POST", "/background", within: TimeSpan.FromSeconds(10));
+        await first;
+        await wireMock.ShouldHaveBeenCalled("POST", "/background");
+
+        // Absence with an interval keeps watching: a call that arrives late fails it, silence passes it.
+        wireMock.MockPost("/background/{id}");
+        var late = Task.Run(async () => { await Task.Delay(300, t.CancellationToken); await client.PostAsync("/background/1", null, t.CancellationToken); }, t.CancellationToken);
+        await Assert.ThrowsAsync<StoveAssertionException>(() => wireMock.ShouldNotHaveBeenCalled("POST", "/background/{id}", TimeSpan.FromSeconds(10)));
+        await late;
+        await wireMock.ShouldNotHaveBeenCalled("DELETE", "/background", TimeSpan.FromMilliseconds(100));
+    }, TestContext.Current.CancellationToken);
 
     [Fact]
     public Task Raw_responses_serve_xml_and_binary_bodies() => _stove.Test(async t =>

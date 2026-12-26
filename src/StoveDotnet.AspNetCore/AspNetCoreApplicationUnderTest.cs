@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using StoveDotnet.Hosting;
 
@@ -31,6 +32,8 @@ public sealed class AspNetCoreApplicationOptions : ApplicationOptions
 /// <summary>Runs an ASP.NET Core application in-process on a real Kestrel port.</summary>
 public sealed class AspNetCoreApplicationUnderTest<TEntryPoint> : IApplicationUnderTest, IFailureDetailsProvider where TEntryPoint : class
 {
+    // How long a cancelled startup may take to unwind before Stove stops waiting for it.
+    private static readonly TimeSpan CancelledStartupGrace = TimeSpan.FromSeconds(5);
     private readonly ApplicationLogCollector _logs = new();
     private readonly AspNetCoreApplicationOptions _options;
     private StoveWebApplicationFactory? _factory;
@@ -44,18 +47,27 @@ public sealed class AspNetCoreApplicationUnderTest<TEntryPoint> : IApplicationUn
     /// <inheritdoc />
     public async Task<IApplicationContext> StartAsync(IReadOnlyDictionary<string, string?> configuration, CancellationToken cancellationToken)
     {
-        _factory = new StoveWebApplicationFactory(configuration, _options, _logs);
+        _factory = new StoveWebApplicationFactory(configuration, _options, _logs, cancellationToken);
         // The endpoint is part of the Kestrel options, which are applied before the host is built.
         // WebApplicationFactory.UseKestrel(int port) instead sets the address after the build, while the application's
         // own entry point is already on its way to starting the server; when the entry point wins, startup fails with
         // "IServerAddressesFeature.Addresses cannot be modified after the server has started".
         var port = _options.Port;
         _factory.UseKestrel(kestrel => kestrel.Listen(IPAddress.Loopback, port));
+        var startup = Task.Run(_factory.StartServer, cancellationToken);
         try
         {
-            await Task.Run(_factory.StartServer, cancellationToken).ConfigureAwait(false);
+            await startup.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // The factory has asked the host to stop. Application code that ignores that cannot be interrupted, so the
+            // wait for it is bounded, and whatever it throws later is no longer of interest.
+            _ = startup.ContinueWith(static t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+            await Task.WhenAny(startup, Task.Delay(CancelledStartupGrace, CancellationToken.None)).ConfigureAwait(false);
+            throw;
+        }
+        catch (Exception ex)
         {
             _logs.AttachStartupLogs(ex);
             throw;
@@ -82,8 +94,19 @@ public sealed class AspNetCoreApplicationUnderTest<TEntryPoint> : IApplicationUn
 
     private sealed class StoveWebApplicationFactory(
         IReadOnlyDictionary<string, string?> configuration,
-        AspNetCoreApplicationOptions options, ApplicationLogCollector logs) : WebApplicationFactory<TEntryPoint>
+        AspNetCoreApplicationOptions options, ApplicationLogCollector logs, CancellationToken startupCancellation) : WebApplicationFactory<TEntryPoint>
     {
+        // Same as the base implementation, which has no way to cancel a start that hangs.
+        protected override IHost CreateHost(IHostBuilder builder)
+        {
+            var host = builder.Build();
+            var lifetime = host.Services.GetRequiredService<IHostApplicationLifetime>();
+            // Program.cs starts the host itself, without this token; stopping the application is what cancels it there.
+            using var stop = startupCancellation.Register(lifetime.StopApplication);
+            host.StartAsync(startupCancellation).GetAwaiter().GetResult();
+            return host;
+        }
+
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             if (options.Environment is not null)

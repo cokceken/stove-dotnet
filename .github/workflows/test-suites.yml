@@ -64,6 +64,39 @@ jobs:
       - name: Run suite
         run: dotnet test --project "${{ matrix.project }}" -c Release --no-build
 
+  # The suites above use the newest drivers. The packages accept older ones, down to eng/MinimumDependencies.props; these
+  # are the suites whose module has such a minimum.
+  minimum-dependencies:
+    name: Minimum dependencies / ${{ matrix.project }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        project:
+          - Hosting.AcceptanceTests
+          - Oidc.AcceptanceTests
+          - Postgres.AcceptanceTests
+          - SqlServer.AcceptanceTests
+          - MongoDb.AcceptanceTests
+          - MySql.AcceptanceTests
+          - Redis.AcceptanceTests
+          - RabbitMq.AcceptanceTests
+          - Azure.ServiceBus.AcceptanceTests
+          - Kafka.AcceptanceTests
+          - Kafka.UnitTests
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          global-json-file: global.json
+      - name: Build suite with minimum dependencies
+        run: dotnet build "tests/StoveDotnet.${{ matrix.project }}" -c Release -p:StoveMinimumDependencies=true
+      - name: Run suite
+        run: dotnet test --project "tests/StoveDotnet.${{ matrix.project }}" -c Release --no-build
+
   # The suites above need Linux containers, which hosted Windows and macOS runners do not provide. These suites start
   # no containers, so they cover the core, application hosting, HTTP, WireMock, telemetry and OIDC on both systems.
   # One job per operating system: the suites take about a minute each, while a macOS runner can take many minutes to

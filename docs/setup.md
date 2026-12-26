@@ -34,7 +34,9 @@ Every resource disposal is attempted even when a cleanup callback fails. Shutdow
 A startup failure is thrown as a `StoveStartupException` whose message names the system or application that failed
 and repeats the cause, for example `PostgresSystem 'orders' failed to start: ...`; the original exception is its
 `InnerException`. Systems start in parallel, so when several fail, all of them are listed (`Failures`). An application
-that fails to start also reports the warnings and errors it logged before giving up. Cancellation is not wrapped. If
+that fails to start also reports the warnings and errors it logged before giving up. Cancelling
+the token passed to `StartAsync` is not wrapped and also stops an application that hangs while starting; a dependency
+that gives up on a timeout of its own is a startup failure like any other. If
 rollback also fails, an `AggregateException` contains the startup failure first and the rollback failure second.
 
 ## Configuration injection

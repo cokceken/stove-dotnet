@@ -32,6 +32,9 @@ lifecycle/configuration conventions. It deliberately has no vendor clients or au
 
 ## Test operations
 
+Failure details are redacted by Stove. In exception messages that quote payloads or URLs, and before truncating a long
+value, call `StoveTestContext.Redact(text)`.
+
 DSL operations require `StoveTestContext.Require()`, use its cancellation token, and create a correlated activity when
 appropriate. Native clients are escape hatches; document who disposes returned resources and passes cancellation.
 Assertion callbacks use the caller's assertion library. Database queries run once; callers can opt into `Eventually`.

@@ -36,6 +36,8 @@ public sealed class Stove : IAsyncDisposable
 
     internal SystemRegistry Registry => _registry;
 
+    internal RedactionOptions Redaction => _options.Redaction;
+
     internal async Task StartAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -73,8 +75,10 @@ public sealed class Stove : IAsyncDisposable
                 if (registration.Options.ReadyAsync is { } ready) await ready(context, cancellationToken).ConfigureAwait(false);
                 _contexts.Add(registration.Name ?? "", context);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (!IsCallerCancellation(ex, cancellationToken))
             {
+                if (ex.Data[StoveStartupException.DetailsKey] is string startupLogs)
+                    ex.Data[StoveStartupException.DetailsKey] = Redaction.Apply(startupLogs);
                 throw new StoveStartupException(
                     registration.Name is null ? "The application" : $"Application '{registration.Name}'", "failed to start or become ready", ex);
             }
@@ -89,7 +93,7 @@ public sealed class Stove : IAsyncDisposable
         {
             await Task.WhenAll(dependencies).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (!IsCallerCancellation(ex, cancellationToken))
         {
             // The dependency reports its own failure; this system never started.
             throw new DependencyNotStartedException();
@@ -99,12 +103,17 @@ public sealed class Stove : IAsyncDisposable
         {
             if (system is IRunAware runnable) await runnable.RunAsync(cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (!IsCallerCancellation(ex, cancellationToken))
         {
             throw new StoveStartupException(
                 system.Name is null ? system.GetType().Name : $"{system.GetType().Name} '{system.Name}'", "failed to start", ex);
         }
     }
+
+    // A client or container that gives up on its own timeout also throws OperationCanceledException. Only cancellation
+    // the caller asked for passes through unwrapped; anything else is a startup failure that has to name its source.
+    private static bool IsCallerCancellation(Exception error, CancellationToken cancellationToken) =>
+        error is OperationCanceledException && cancellationToken.IsCancellationRequested;
 
     private sealed class DependencyNotStartedException : Exception;
 
@@ -239,7 +248,7 @@ public sealed class Stove : IAsyncDisposable
             }
         }
 
-        return details;
+        return details.ConvertAll(d => new FailureDetails(d.Title, Redaction.Apply(d.Content)));
     }
 
     private static readonly HashSet<string> PassThroughExceptionNames =

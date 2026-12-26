@@ -75,8 +75,7 @@ public sealed class AzureServiceBusEntity
     public async Task<IReadOnlyList<AzureServiceBusMessage<T>>> Peek<T>()
     {
         var test = StoveTestContext.Require();
-        await using var receiver = CreateReceiver();
-        var messages = await receiver.PeekMessagesAsync(_system.Options.MaxPeekMessages, 0, test.CancellationToken).ConfigureAwait(false);
+        var messages = await PeekEntity(test.CancellationToken).ConfigureAwait(false);
         return messages.Where(m => _system.Owns(m, test)).Select(Deserialize<T>).Where(m => m is not null).Cast<AzureServiceBusMessage<T>>().ToArray();
     }
 
@@ -92,15 +91,17 @@ public sealed class AzureServiceBusEntity
         ArgumentNullException.ThrowIfNull(condition);
         var test = StoveTestContext.Require();
         AzureServiceBusMessage<T>? match = null;
+        var inspected = 0;
         await Eventually.UntilAsync(async ct =>
         {
-            await using var receiver = CreateReceiver();
-            var messages = await receiver.PeekMessagesAsync(_system.Options.MaxPeekMessages, 0, ct).ConfigureAwait(false);
+            var messages = await PeekEntity(ct).ConfigureAwait(false);
+            inspected = messages.Count;
             match = messages.Where(m => m.State == ServiceBusMessageState.Scheduled && _system.Owns(m, test))
                 .Select(Deserialize<T>).Where(m => m is not null).Cast<AzureServiceBusMessage<T>>().FirstOrDefault(condition);
             return match is not null;
         }, timeout ?? _system.Options.DefaultTimeout,
-        () => $"No correlated scheduled {typeof(T).Name} matching the condition was found on '{_entity}'.",
+        () => $"No correlated scheduled {typeof(T).Name} matching the condition was found on '{_entity}'."
+            + (inspected < _system.Options.MaxPeekMessages ? "" : $" Only the first {inspected} messages were inspected; raise MaxPeekMessages to look further."),
         cancellationToken: test.CancellationToken).ConfigureAwait(false);
         _system.TrackScheduled(_entity, match!.NativeMessage.SequenceNumber, test);
         return match;
@@ -131,6 +132,22 @@ public sealed class AzureServiceBusEntity
             await receiver.DisposeAsync().ConfigureAwait(false);
             throw;
         }
+    }
+
+    // One peek returns as many messages as the broker chooses to put in a batch, often far fewer than asked for.
+    private async Task<IReadOnlyList<ServiceBusReceivedMessage>> PeekEntity(CancellationToken cancellationToken)
+    {
+        var limit = _system.Options.MaxPeekMessages;
+        var messages = new List<ServiceBusReceivedMessage>();
+        await using var receiver = CreateReceiver();
+        while (messages.Count < limit)
+        {
+            // Without a sequence number the receiver continues after the last message it peeked.
+            var batch = await receiver.PeekMessagesAsync(limit - messages.Count, cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (batch.Count == 0) break;
+            messages.AddRange(batch);
+        }
+        return messages;
     }
 
     private ServiceBusReceiver CreateReceiver()

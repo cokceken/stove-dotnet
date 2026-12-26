@@ -19,9 +19,18 @@ jobs:
 
   packages:
     needs: tests
+    # This is the required check. Without always() it is skipped when a suite fails or gets no runner, and GitHub treats
+    # a skipped required check as passed.
+    if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      - name: Require every test suite to have passed
+        if: ${{ needs.tests.result != 'success' }}
+        run: |
+          echo "::error::The test suites did not all pass (${{ needs.tests.result }})."
+          exit 1
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0 # MinVer derives package versions from tags

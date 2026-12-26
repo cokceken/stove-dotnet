@@ -83,7 +83,7 @@ HttpResponseMessage raw = await t.Http().SendRaw(new HttpRequestMessage(...));
   the caller owns its request. `SendRaw` leaves response disposal to the caller.
 - `HttpClientOptions.Diagnostics` bounds previews (2,048 characters by default), masks credential headers and URL
   queries, and accepts `RedactUrl`, `RedactRequestBody` and `RedactResponseBody`. Request-body capture is opt-in.
-  Add project-specific sensitive headers. `RawBody` and wire data are unchanged; other log producers need their own redaction.
+  Add project-specific sensitive headers. `RawBody` and wire data are unchanged; Stove removes well-known secrets from all its failure output; extend it with `Configure(o => o.Redaction...)`.
 
 ### Postgres (`t.Postgres(name?)`)
 
@@ -167,7 +167,7 @@ wm.MockRaw(method, path, statusCode, "<xml/>" or byte[], contentType, responseHe
 wm.Stub(req => req.WithPathTemplate("/items/{id}").UsingGet().WithHeader("Authorization", "*"), res => res.WithStatusCode(204));
 IReadOnlyList<RecordedRequest> reqs = wm.Requests(method: "POST", path: "/charges");
 IReadOnlyList<RecordedRequest> reqs = await wm.ShouldHaveBeenCalled("POST", "/charges", times: 1, within: null);
-await wm.ShouldNotHaveBeenCalled("POST", "/charges");
+await wm.ShouldNotHaveBeenCalled("POST", "/charges"); // so far; add a TimeSpan to watch an interval
 reqs[0].BodyAs<T>(); reqs[0].PathParameters["id"]; reqs[0].QueryValue("page"); reqs[0].Header("Authorization"); reqs[0].Body;
 ```
 
@@ -212,10 +212,10 @@ await Eventually.AssertAsync(async () =>
     TimeSpan.FromSeconds(10), t.CancellationToken);
 ```
 
-Never use `Task.Delay` to wait for the app. Use Kafka `ShouldBe*` waits, WireMock `ShouldHaveBeenCalled` (it waits), telemetry
+Never use `Task.Delay` to wait for the app. Use Kafka `ShouldBe*` waits, WireMock `ShouldHaveBeenCalled(..., within: ...)`, telemetry
 `ShouldContainSpan`, or `Eventually`.
 
-`AssertAsync` retries every exception except cancellation, so assertions from xUnit, NUnit, MSTest or TUnit work as
+`AssertAsync` retries every exception, including a call's own timeout; only the caller's cancellation ends it. So assertions from xUnit, NUnit, MSTest or TUnit work as
 they are. `AssertAsync(Func<CancellationToken, Task>, timeout, options?, ct)` behaves the same and also hands the
 deadline token to the assertion; forward it to I/O. `UntilAsync<T>(probe, matches, timeout, options?, describeValue?, ct)`
 polls a value, returns the match and reports the last observation on timeout (redact it with `describeValue` when

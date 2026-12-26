@@ -152,7 +152,7 @@ affects Stove's data source; the application still configures its own driver. Na
 by reading their session variable back from the server. See the driver's
 [data-source builder API](https://mysqlconnector.net/api/mysqlconnector/mysqldatasourcebuildertype/).
 
-The initial supported/tested combination is MySqlConnector 2.6.2 with MySQL 8.4. The tests verify Unicode values
+The module is tested with MySQL 8.4, on the lowest MySqlConnector version it accepts and on the newest. The tests verify Unicode values
 including supplementary characters with the default image. MariaDB and other MySQL versions require their own
 compatibility evidence; an image override alone does not establish compatibility.
 

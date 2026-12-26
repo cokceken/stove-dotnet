@@ -59,4 +59,29 @@ function Assert-ExactFileSet {
 Assert-ExactFileSet -Extension 'nupkg'
 Assert-ExactFileSet -Extension 'snupkg'
 
+# A package that demands the newest driver forces it on the application under test (see D36). Dependabot raises versions
+# to the newest, so a minimum that equals the newest version is almost certainly such an update.
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$newest = @{}
+foreach ($node in ([xml](Get-Content -LiteralPath (Join-Path $PSScriptRoot '../Directory.Packages.props') -Raw)).SelectNodes('//PackageVersion')) {
+    $newest[[string]$node.Include] = [string]$node.Version
+}
+$raised = foreach ($packageId in $packageIds) {
+    $archive = [IO.Compression.ZipFile]::OpenRead((Resolve-Path (Join-Path $ArtifactsDirectory "$packageId.$Version.nupkg")))
+    try {
+        $entry = $archive.Entries | Where-Object FullName -eq "$packageId.nuspec"
+        $reader = [IO.StreamReader]::new($entry.Open())
+        try { $nuspec = [xml]$reader.ReadToEnd() } finally { $reader.Dispose() }
+    }
+    finally { $archive.Dispose() }
+    foreach ($dependency in $nuspec.SelectNodes("//*[local-name()='dependency']")) {
+        # Test infrastructure, not part of the application.
+        if ($dependency.id -match '^(Testcontainers|WireMock\.Net)(\.|$)') { continue }
+        if ($newest[$dependency.id] -eq $dependency.version) { "$packageId -> $($dependency.id) $($dependency.version)" }
+    }
+}
+if ($raised) {
+    throw "These packages demand the newest version of a library. Set a lower one in eng/MinimumDependencies.props:`n$($raised -join "`n")"
+}
+
 Write-Host "Verified $($packageIds.Count) packages and symbol packages for version $Version."

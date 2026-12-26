@@ -67,6 +67,17 @@ public sealed class ApplicationTests
     }
 
     [Fact]
+    public async Task Readiness_that_times_out_by_itself_names_the_application()
+    {
+        var timeout = new TaskCanceledException("probe timed out");
+        var error = await Assert.ThrowsAsync<StoveStartupException>(() => StoveBuilder.Create()
+            .WithApplication("worker", new App("worker", []), new ApplicationOptions { ReadyAsync = (_, _) => throw timeout })
+            .StartAsync(TestContext.Current.CancellationToken));
+        Assert.Same(timeout, error.InnerException);
+        Assert.Contains("Application 'worker'", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Duplicate_names_and_reused_instances_are_rejected()
     {
         var app = new App("api", []);

@@ -93,7 +93,7 @@ public sealed class TelemetrySystem : IPluggedSystem, IRunAware, ITestScopeAware
         await Eventually.UntilAsync(
             _ => ValueTask.FromResult((match = _store.Spans(test.TraceId).FirstOrDefault(predicate)) is not null),
             timeout ?? TimeSpan.FromSeconds(5),
-            () => $"no span matched. Captured spans:{Environment.NewLine}{TraceTreeRenderer.Render(_store.Spans(test.TraceId))}",
+            () => $"no span matched. Captured spans:{Environment.NewLine}{test.Redact(TraceTreeRenderer.Render(_store.Spans(test.TraceId)))}",
             _store.Changed,
             cancellationToken: test.CancellationToken).ConfigureAwait(false);
         return match!;
@@ -106,7 +106,7 @@ public sealed class TelemetrySystem : IPluggedSystem, IRunAware, ITestScopeAware
         if (spans.Any(s => s.IsError))
         {
             throw new StoveAssertionException(
-                $"Expected no failed spans but found {spans.Count(s => s.IsError)}:{Environment.NewLine}{TraceTreeRenderer.Render(spans)}");
+                $"Expected no failed spans but found {spans.Count(s => s.IsError)}:{Environment.NewLine}{StoveTestContext.Require().Redact(TraceTreeRenderer.Render(spans))}");
         }
     }
 

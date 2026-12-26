@@ -30,6 +30,9 @@ wants the native response and its disposal responsibility. A new token overload 
 deadline. Tokens are linked with the current Stove test token. Default client headers now also apply to hand-built
 requests when the request does not already contain that header; correlation headers always come from the Stove scope.
 
+Cookies the application sets are sent back within the same test, so a login followed by further calls works. Every test
+starts without cookies, also when tests run in parallel.
+
 Status failures include method, URL, expected/actual status, headers and a bounded response-body preview. The default
 preview is 2,048 characters. Common credential headers (`Authorization`, `Proxy-Authorization`, cookies, `X-Api-Key`,
 `X-Device-Key`) are masked. URI user-info, fragments and query values are not printed. Configure additional policies:
@@ -56,8 +59,9 @@ deserialization errors now use bounded safe diagnostics instead of the complete 
 the original JSON exception because its text can contain secret values. Assertions still expose the original
 `RawBody` explicitly when a caller needs it.
 
-HTTP redaction does not sanitize application logs, telemetry, WireMock evidence or arbitrary assertion messages.
-Configure those producers independently; do not log `RawBody` or tokens. Nor does preview truncation limit response
+These options are specific to HTTP. Well-known secrets are removed from all of Stove's output, see
+[Secrets in failure output](failure-reports.md#secrets-in-failure-output). Messages of your own assertions are not
+covered; do not log `RawBody` or tokens. Nor does preview truncation limit response
 buffering: `SendRaw` retains HttpClient's default buffered completion too. Use an explicitly configured native HTTP
 client with streaming completion for workloads where buffering a whole response is unsuitable.
 
@@ -84,7 +88,7 @@ The token-aware overloads receive the linked caller/deadline token. Forward it t
 
 | Method | What means "not yet" |
 | --- | --- |
-| `AssertAsync(assertion, timeout, ...)` | Any exception except cancellation, whichever assertion library threw it. Both overloads, with and without the token, behave the same. |
+| `AssertAsync(assertion, timeout, ...)` | Any exception, whichever assertion library threw it, including a call that gave up on a timeout of its own such as `HttpClient.Timeout`. Only cancelling the token you passed, or reaching the deadline, ends the wait. Both overloads, with and without the token, behave the same. |
 | `UntilAsync(probe, timeout, ...)` and `UntilAsync<T>(probe, matches, timeout, ...)` | A `false` or nonmatching value. An exception from the probe is an error and propagates immediately. |
 
 `EventuallyOptions.RetryOn` overrides either default, for example to stop an assertion from retrying programming

@@ -87,8 +87,9 @@ var scheduled = await t.AzureServiceBus().Queue("reminders")
 Assert.Equal(due, scheduled.NativeMessage.ScheduledEnqueueTime, TimeSpan.FromSeconds(1));
 ```
 
-`Peek<T>` and `ShouldBeScheduled<T>` inspect broker state non-destructively and apply strict correlation. Peek scans at
-most `MaxPeekMessages` (1,000 by default); this is a bounded assertion, not proof about messages outside that page.
+`Peek<T>` and `ShouldBeScheduled<T>` inspect broker state non-destructively and apply strict correlation. Peek reads
+batch after batch, up to `MaxPeekMessages` (1,000 by default); this is a bounded assertion, not proof about messages
+beyond that limit. `ShouldBeScheduled` says so in its failure message when it reached the limit.
 Scheduled messages sent through Stove or discovered by `ShouldBeScheduled` are cancelled when their test ends by
 default, preventing a long-delay test message from activating in a later scope. Set
 `CancelScheduledMessagesAfterTest = false` only when retention is intentional.

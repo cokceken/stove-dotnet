@@ -85,4 +85,7 @@ public sealed class StoveOptions
 {
     /// <summary>How long failure details providers (e.g. telemetry) may wait for late data when a test fails.</summary>
     public TimeSpan FailureDetailsTimeout { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>What Stove leaves out of failure reports and assertion messages.</summary>
+    public RedactionOptions Redaction { get; } = new();
 }

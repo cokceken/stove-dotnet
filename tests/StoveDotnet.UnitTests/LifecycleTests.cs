@@ -88,6 +88,24 @@ public sealed class LifecycleTests
     }
 
     [Fact]
+    public async Task Internal_timeouts_are_startup_failures_and_are_reported_next_to_other_failures()
+    {
+        var timeout = new TaskCanceledException("client timed out");
+        LifecycleSystem Failing(string name, Exception error) => new(name, async _ => { await Task.Yield(); throw error; }, () => ValueTask.CompletedTask);
+
+        var alone = await Assert.ThrowsAsync<StoveStartupException>(() => StoveBuilder.Create()
+            .WithSystem(Failing("db", timeout)).StartAsync(TestContext.Current.CancellationToken));
+        Assert.Same(timeout, alone.InnerException);
+        Assert.Contains("'db' failed to start", alone.Message, StringComparison.Ordinal);
+
+        var both = await Assert.ThrowsAsync<StoveStartupException>(() => StoveBuilder.Create()
+            .WithSystem(Failing("db", timeout)).WithSystem(Failing("broker", new InvalidOperationException("refused")))
+            .StartAsync(TestContext.Current.CancellationToken));
+        Assert.Contains("'db'", both.Message, StringComparison.Ordinal);
+        Assert.Contains("'broker'", both.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Resource_cleanup_continues_after_synchronous_and_asynchronous_failures()
     {
         var first = new InvalidOperationException("callback failed");

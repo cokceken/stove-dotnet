@@ -35,6 +35,10 @@ app.MapGet("/downstream/{id}", async (string id, IHttpClientFactory factory, ILo
     return Results.Content(await response.Content.ReadAsStringAsync(), "application/json", statusCode: (int)response.StatusCode);
 });
 
+app.MapGet("/login/{user}", (string user, HttpContext context) => context.Response.Cookies.Append("session", user));
+
+app.MapGet("/me", (HttpContext context) => context.Request.Cookies["session"] ?? "anonymous");
+
 app.MapGet("/boom", (ILogger<GreetingService> logger) =>
 {
     logger.LogError("About to fail");

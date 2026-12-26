@@ -1,5 +1,15 @@
 <Project>
 
+  <!--
+    The newest versions, used by tests and examples and kept current by Dependabot. The packages themselves declare the
+    lower versions in eng/MinimumDependencies.props.
+  -->
+  <PropertyGroup>
+    <StoveUseMinimumDependencies Condition="'$(IsPackable)' == 'true' Or '$(StoveMinimumDependencies)' == 'true'">true</StoveUseMinimumDependencies>
+    <!-- Lifts what tests get through a project reference to src/ to the newest version as well. -->
+    <CentralPackageTransitivePinningEnabled Condition="'$(StoveUseMinimumDependencies)' != 'true'">true</CentralPackageTransitivePinningEnabled>
+  </PropertyGroup>
+
   <ItemGroup Label="Library">
     <PackageVersion Include="Testcontainers" Version="4.17.0" />
     <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.1.0" />
@@ -51,5 +61,7 @@
     <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
   </ItemGroup>
+
+  <Import Project="eng/MinimumDependencies.props" Condition="'$(StoveUseMinimumDependencies)' == 'true'" />
 
 </Project>
