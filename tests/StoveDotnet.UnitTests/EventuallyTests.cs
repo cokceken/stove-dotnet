@@ -72,6 +72,23 @@ public sealed class EventuallyTests
     }
 
     [Fact]
+    public async Task A_timeout_of_the_call_itself_is_retried_by_assertions_and_propagates_from_probes()
+    {
+        var calls = 0;
+        await Eventually.AssertAsync(_ => ++calls == 1 ? throw new TaskCanceledException("HttpClient.Timeout") : Task.CompletedTask,
+            TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(2, calls);
+
+        var timeout = await Assert.ThrowsAsync<StoveTimeoutException>(() => Eventually.AssertAsync(
+            _ => throw new TaskCanceledException("HttpClient.Timeout"), TimeSpan.FromMilliseconds(200), cancellationToken: TestContext.Current.CancellationToken));
+        Assert.IsType<TaskCanceledException>(timeout.InnerException);
+
+        await Assert.ThrowsAsync<TaskCanceledException>(() => Eventually.UntilAsync(
+            _ => throw new TaskCanceledException("probe timed out"), TimeSpan.FromSeconds(5), () => "probe",
+            cancellationToken: TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
     public async Task Configured_retry_and_value_probe_return_matching_value()
     {
         var count = 0;

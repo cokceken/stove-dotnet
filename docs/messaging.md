@@ -48,8 +48,11 @@ fatal/unexpected consumer failure as incomplete observation. Broker lag and tran
 a bounded observation interval can establish.
 
 `ShouldNotBePublished(condition, within, ...)` observes for the entire positive interval. It states that no matching
-record was observed within the available evidence/window. It does not prove no message exists in the broker, is waiting
-behind lag, or will arrive later. `Peek` is a snapshot, not a substitute for an asynchronous absence assertion.
+record was observed within the available evidence/window. It does not prove that no message will arrive later. Kafka
+closes the gap left by observer lag: when the interval ends, it waits up to `DefaultTimeout` until the observer has read
+to the end offsets the broker reports at that moment, including topics created during the test, and fails when it
+cannot. On a shared broker with a long history, pass `topic` or narrow `ObservedTopicsPattern` so that there is less to
+catch up with. RabbitMQ delivers to the observer's own queue and has no such check. `Peek` is a snapshot, not a substitute for an asynchronous absence assertion.
 
 ### Migrating existing Kafka tests
 
@@ -135,7 +138,7 @@ await stove.Test(async t =>
 
 - `Publish<T>(exchange, routingKey, message, headers?, mandatory: true)` serializes JSON, adds test correlation and
   waits for broker publisher confirmation. Native return/nack exceptions propagate. A mandatory unroutable message
-  produces `PublishReturnException` with the selected client. Custom headers can override correlation explicitly.
+  produces a `PublishException` with `IsReturn` set. Custom headers can override correlation explicitly.
 - `PublishRaw(exchange, routingKey, body, headers?, mandatory: true, contentType: "application/octet-stream")` sends
   native bytes. Use `Connection` and native channels for further protocol properties or custom serialization.
 - `ShouldBePublished<T>(condition, timeout?, exchange?, routingKey?)` waits for a JSON-decodable delivery copy on Stove's

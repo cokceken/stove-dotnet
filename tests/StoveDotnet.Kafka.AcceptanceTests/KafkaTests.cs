@@ -106,6 +106,60 @@ public sealed class KafkaTests(KafkaFixture fixture) : IClassFixture<KafkaFixtur
     }, TestContext.Current.CancellationToken);
 
     [Fact]
+    public Task Absence_observation_fails_for_a_topic_the_observer_has_not_discovered_yet() => _stove.Test(async t =>
+    {
+        var topic = $"late-{Guid.NewGuid():N}";
+        await t.Kafka().Publish(topic, new OrderCreated("late", 1m));
+        var error = await Assert.ThrowsAsync<StoveAssertionException>(() =>
+            t.Kafka().ShouldNotBePublished<OrderCreated>(m => m.Value.OrderId == "late", TimeSpan.FromMilliseconds(1), topic));
+        Assert.Contains(topic, error.Message, StringComparison.Ordinal);
+    }, TestContext.Current.CancellationToken);
+
+    [Fact]
+    public Task Absence_observation_gets_past_transaction_markers() => _stove.Test(async t =>
+    {
+        using var producer = new ProducerBuilder<Null, string>(new ProducerConfig
+        {
+            BootstrapServers = t.Kafka().ExposedConfiguration.BootstrapServers, TransactionalId = Guid.NewGuid().ToString(),
+        }).Build();
+        var topic = $"transactional-{Guid.NewGuid():N}";
+        await t.Kafka().Publish(topic, new OrderCreated("first", 1m));
+        producer.InitTransactions(TimeSpan.FromSeconds(30));
+        producer.BeginTransaction();
+        await producer.ProduceAsync(topic, new Message<Null, string> { Value = "{}" }, t.CancellationToken);
+        producer.CommitTransaction();
+        await t.Kafka().ShouldNotBePublished<OrderCreated>(m => m.Value.OrderId == "never", TimeSpan.FromMilliseconds(1), topic);
+    }, TestContext.Current.CancellationToken);
+
+    [Fact]
+    public async Task Secrets_are_left_out_of_kafka_output_but_not_of_the_message()
+    {
+        var failure = await Assert.ThrowsAsync<StoveTestFailedException>(() => _stove.Test(async t =>
+        {
+            await t.Kafka().Publish("orders.created", new { orderId = "visible", password = "hunter2" });
+            var message = await t.Kafka().ShouldBePublished<System.Text.Json.JsonElement>(m => m.Value.GetProperty("orderId").GetString() == "visible");
+            Assert.Equal("hunter2", message.Value.GetProperty("password").GetString());
+            await t.Kafka().ShouldBePublished<OrderCreated>(_ => false, TimeSpan.FromMilliseconds(100));
+        }, TestContext.Current.CancellationToken));
+        Assert.DoesNotContain("hunter2", failure.ToString(), StringComparison.Ordinal);
+        Assert.Contains("visible", failure.InnerException!.Message, StringComparison.Ordinal);
+        Assert.Contains(failure.Details, d => d.Content.Contains("[redacted]", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public Task Messages_are_observed_once_when_new_topics_appear() => _stove.Test(async t =>
+    {
+        await t.Kafka().Publish("orders.created", new OrderCreated("once", 1m));
+        await t.Kafka().ShouldBePublished<OrderCreated>(m => m.Value.OrderId == "once", topic: "orders.created");
+        var topic = $"new-{Guid.NewGuid():N}";
+        await t.Kafka().Publish(topic, new OrderCreated("other", 1m));
+        await t.Kafka().ShouldBePublished<OrderCreated>(m => m.Value.OrderId == "other", topic: topic);
+        await t.Kafka().Publish("orders.created", new OrderCreated("barrier", 1m));
+        await t.Kafka().ShouldBePublished<OrderCreated>(m => m.Value.OrderId == "barrier", topic: "orders.created");
+        Assert.Single(await t.Kafka().Peek<OrderCreated>("orders.created"), m => m.Value.OrderId == "once");
+    }, TestContext.Current.CancellationToken);
+
+    [Fact]
     public async Task Absence_observation_honors_cancellation()
     {
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);

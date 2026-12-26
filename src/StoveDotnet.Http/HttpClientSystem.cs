@@ -32,15 +32,17 @@ public sealed class HttpClientOptions
 
 /// <summary>
 /// Calls the application under test over real HTTP, tagging every request with the running test's trace. The exchanges
-/// of a failed test are attached to its failure output, whichever assertion library detected the failure.
+/// of a failed test are attached to its failure output, whichever assertion library detected the failure. Cookies set by
+/// the application are sent back within the same test and never reach another test.
 /// </summary>
 public sealed class HttpClientSystem : IPluggedSystem, IAfterApplicationsStarted, ITestScopeAware, IFailureDetailsProvider
 {
     private const int MaxExchangesPerTest = 20;
     private const int MaxSuccessBodyLength = 300;
     private readonly ConcurrentDictionary<string, ConcurrentQueue<string>> _exchanges = new(StringComparer.Ordinal);
+    // One client per test: the handler holds the cookies, so a shared one would carry a login into other tests.
+    private readonly ConcurrentDictionary<string, Lazy<HttpClient>> _clients = new(StringComparer.Ordinal);
     private readonly HttpClientOptions _options;
-    private HttpClient? _client;
 
     /// <summary>
     /// Creates the system. Tests normally register it through the builder extension, which also applies the options
@@ -178,7 +180,7 @@ public sealed class HttpClientSystem : IPluggedSystem, IAfterApplicationsStarted
             + (requestBody is null ? "" : $"Request body: {requestBody}\n")
             + $"Response headers:\n{_options.Diagnostics.Headers(response.Headers)}\n{_options.Diagnostics.Headers(response.Content.Headers)}\n"
             + $"Response body: {_options.Diagnostics.Body(rawBody)}";
-        return new StoveHttpResponse(response.StatusCode, responseHeaders, rawBody, diagnostic);
+        return new StoveHttpResponse(response.StatusCode, responseHeaders, rawBody, test.Redact(diagnostic));
     }
 
     /// <summary>
@@ -220,7 +222,7 @@ public sealed class HttpClientSystem : IPluggedSystem, IAfterApplicationsStarted
         using var activity = test.StartCorrelatedActivity("stove.http");
         try
         {
-            return await Client().SendAsync(request, cancellationToken).ConfigureAwait(false);
+            return await Client(test).SendAsync(request, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -257,6 +259,7 @@ public sealed class HttpClientSystem : IPluggedSystem, IAfterApplicationsStarted
     public Task OnTestEndedAsync(StoveTestContext test, Exception? failure)
     {
         ArgumentNullException.ThrowIfNull(test);
+        if (_clients.TryRemove(test.TestId, out var client) && client.IsValueCreated) client.Value.Dispose();
         // Failure details are collected after the scope ends; keep a failed test's exchanges until then.
         if (failure is null) _exchanges.TryRemove(test.TestId, out _);
         return Task.CompletedTask;
@@ -273,7 +276,10 @@ public sealed class HttpClientSystem : IPluggedSystem, IAfterApplicationsStarted
             Name is null ? "http" : $"http '{Name}'", header + Environment.NewLine + string.Join(Environment.NewLine, lines)));
     }
 
-    private HttpClient Client() => _client ??= new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false })
+    private HttpClient Client(StoveTestContext test) =>
+        _clients.GetOrAdd(test.TestId, _ => new Lazy<HttpClient>(CreateClient)).Value;
+
+    private HttpClient CreateClient() => new(new SocketsHttpHandler { AllowAutoRedirect = false })
     {
         BaseAddress = _options.BaseAddress
             ?? throw new InvalidOperationException("HttpClient has no BaseAddress and Stove was started without an application."),
@@ -283,7 +289,8 @@ public sealed class HttpClientSystem : IPluggedSystem, IAfterApplicationsStarted
     /// <inheritdoc />
     public ValueTask DisposeAsync()
     {
-        _client?.Dispose();
+        foreach (var client in _clients.Values.Where(c => c.IsValueCreated)) client.Value.Dispose();
+        _clients.Clear();
         return ValueTask.CompletedTask;
     }
 }

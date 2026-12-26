@@ -71,6 +71,31 @@ is attributed by its place in the tree, not by an application or service name.
 spans that have started but not finished, such as a request handler that completes just after its response was sent.
 For work the application starts later, use `ShouldContainSpan(predicate)`, which polls.
 
+## Secrets in failure output
+
+Failure reports end up in CI logs, so Stove removes well-known secrets from every section (HTTP, WireMock, Kafka,
+application and container logs, traces, custom modules) and from the messages of its own assertions. It recognizes:
+
+- values of sensitive names, such as `password`, `secret`, `token`, `api-key`, `authorization`, `cookie` or
+  `card-number`, in JSON fields, query and connection-string parameters, headers and `name: value` log lines. A name
+  also covers longer names that end with it: `token` covers `refresh_token`;
+- bearer tokens, JSON Web Tokens and credentials in URLs.
+
+Add your own names, and use `Redact` for anything that has no recognizable name:
+
+```csharp
+StoveBuilder.Create().Configure(o =>
+{
+    o.Redaction.SensitiveNames.Add("customer-reference");
+    o.Redaction.Redact = text => EmailPattern.Replace(text, "[email]");
+})
+```
+
+Only printed text changes. `RawBody`, recorded requests and observed messages keep the original data. Names inside a
+nested object are judged one by one, so `"credentials": { "user": "ann" }` still shows the user. Recognition is
+best effort: a secret in free text without a telling name is printed. Assertion libraries print the values you compare;
+those are not redacted either.
+
 ## Correlation and parallel tests
 
 Kafka, RabbitMQ and Azure Service Bus accept messages carrying the active test's id or a valid matching `traceparent`. If both headers

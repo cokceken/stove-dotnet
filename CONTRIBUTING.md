@@ -70,6 +70,14 @@ run that matrix before packaging.
 
 ## Packaging
 
+Dependency versions are kept in two places. `Directory.Packages.props` has the newest ones, used by tests and examples
+and updated by Dependabot. `eng/MinimumDependencies.props` has the lowest ones the packages accept; raise one only for a
+needed API or a security advisory. To run a suite on the minimums, pass `-p:StoveMinimumDependencies=true` to
+`dotnet build` and then test with `--no-build`.
+
+Packing compares the public API with the last stable release (`PackageValidationBaselineVersion` in
+`Directory.Build.props`) and fails on a breaking change. After each stable release, set it to that version.
+
 Packages are built from the `src/` projects. Versions come from git tags through
 [MinVer](https://github.com/adamralph/minver):
 

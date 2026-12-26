@@ -1,0 +1,39 @@
+<Project>
+
+  <!--
+    The lowest version of each library the StoveDotnet packages accept. Tests run the application in-process, so NuGet
+    gives test project and application one shared version: a minimum above the application's own version would silently
+    test it with a driver it does not ship. Directory.Packages.props holds the newest versions, which the tests use.
+
+    Raise a minimum only when Stove needs a newer API or the version has a security advisory, and mention it in the
+    release notes. Run a suite against these versions with: dotnet test ... -p:StoveMinimumDependencies=true
+
+    Testcontainers and WireMock.Net are not listed: they are test infrastructure, not part of the application.
+  -->
+  <ItemGroup>
+    <PackageVersion Update="Azure.Identity" Version="1.13.2" />
+    <PackageVersion Update="Azure.Messaging.ServiceBus" Version="7.20.1" />
+    <PackageVersion Update="Confluent.Kafka" Version="2.6.1" />
+    <PackageVersion Update="Confluent.SchemaRegistry" Version="2.6.1" />
+    <PackageVersion Update="Confluent.SchemaRegistry.Serdes.Avro" Version="2.6.1" />
+    <PackageVersion Update="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.0" />
+    <PackageVersion Update="Microsoft.AspNetCore.WebUtilities" Version="10.0.15" />
+    <PackageVersion Update="Microsoft.Data.SqlClient" Version="5.2.3" />
+    <PackageVersion Update="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.0" />
+    <PackageVersion Update="Microsoft.Extensions.Hosting" Version="10.0.0" />
+    <PackageVersion Update="Microsoft.Extensions.TimeProvider.Testing" Version="10.0.0" />
+    <PackageVersion Update="Microsoft.IdentityModel.JsonWebTokens" Version="8.0.1" />
+    <PackageVersion Update="MongoDB.Driver" Version="3.9.0" />
+    <PackageVersion Update="MySqlConnector" Version="2.6.1" />
+    <PackageVersion Update="Npgsql" Version="8.0.9" />
+    <PackageVersion Update="RabbitMQ.Client" Version="7.0.0" />
+    <PackageVersion Update="StackExchange.Redis" Version="2.8.0" />
+  </ItemGroup>
+
+  <!-- Used by test applications only; newer versions would lift Npgsql and IdentityModel above their minimums. -->
+  <ItemGroup>
+    <PackageVersion Update="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.0" />
+    <PackageVersion Update="Npgsql.OpenTelemetry" Version="8.0.9" />
+  </ItemGroup>
+
+</Project>

@@ -7,7 +7,8 @@ public sealed class EventuallyOptions
 {
     /// <summary>
     /// Which exceptions mean "not yet". <c>null</c> selects the method's default: <c>AssertAsync</c> retries every
-    /// exception, <c>UntilAsync</c> retries none. Cancellation is never retried.
+    /// exception, <c>UntilAsync</c> retries none. A call that gives up on a timeout of its own (for example
+    /// <c>HttpClient.Timeout</c>) counts as any other exception; only the caller's cancellation and the deadline end the wait.
     /// </summary>
     public Func<Exception, bool>? RetryOn { get; set; }
     /// <summary>Pause between attempts. Defaults to 50 ms.</summary>
@@ -137,7 +138,7 @@ public static class Eventually
                 cancellationToken.ThrowIfCancellationRequested();
                 throw Failure();
             }
-            catch (Exception ex) when (ex is not OperationCanceledException && retryOn(ex))
+            catch (Exception ex) when (retryOn(ex))
             {
                 last = ex;
             }

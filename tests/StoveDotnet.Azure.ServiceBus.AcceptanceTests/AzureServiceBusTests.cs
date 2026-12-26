@@ -57,6 +57,7 @@ public sealed class AzureServiceBusFixture : IAsyncLifetime
                     .Queue("inbox")
                     .Queue("test-output")
                     .Queue("scheduled")
+                    .Queue("busy")
                     .Topic("events", subscriptions: t => t.Subscription("tests"));
                 o.ConfigureExposedConfiguration = c => [new("ServiceBus:ConnectionString", c.ConnectionString)];
             })
@@ -152,6 +153,23 @@ public sealed class AzureServiceBusTests(AzureServiceBusFixture fixture) : IClas
             Assert.Equal(t.TestId, messages[0].Value.Id);
         })));
     }
+
+    [Fact]
+    public Task Peek_and_scheduled_assertions_look_past_the_first_broker_batch() => fixture.Stove.Test(async t =>
+    {
+        await using var sender = t.AzureServiceBus().Client.CreateSender("busy");
+        for (var batch = 0; batch < 6; batch++)
+            await sender.SendMessagesAsync(Enumerable.Range(0, 100).Select(_ => new ServiceBusMessage("{}")), t.CancellationToken);
+        var busy = t.AzureServiceBus().Queue("busy");
+        var now = new Work(Guid.NewGuid().ToString("N"), "now");
+        var later = new Work(Guid.NewGuid().ToString("N"), "later");
+        await busy.Publish(now);
+        await busy.Schedule(later, DateTimeOffset.UtcNow.AddDays(7));
+
+        // The emulator can pause for over ten seconds after a bulk send; the paging is what matters here.
+        await busy.ShouldBeScheduled<Work>(m => m.Value.Id == later.Id, TimeSpan.FromSeconds(60));
+        Assert.Equal([now.Id, later.Id], (await busy.Peek<Work>()).Select(m => m.Value.Id));
+    });
 
     [Fact]
     public async Task Existing_endpoint_keeps_the_external_emulator_running()

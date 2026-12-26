@@ -36,12 +36,6 @@ public sealed class WireMockOptions : SystemOptions<WireMockExposedConfiguration
     /// </summary>
     public bool ScopeStubsToTest { get; set; }
 
-    /// <summary>
-    /// Default wait of <see cref="WireMockSystem.ShouldHaveBeenCalled"/> for the expected number of requests. The
-    /// assertion returns as soon as they have arrived, so the wait only costs time when the assertion fails.
-    /// </summary>
-    public TimeSpan DefaultTimeout { get; set; } = TimeSpan.FromSeconds(5);
-
     /// <summary>Additional WireMock.Net server settings.</summary>
     public Action<WireMockServerSettings>? ConfigureSettings { get; set; }
 }
@@ -173,53 +167,63 @@ public sealed class WireMockSystem
                 continue;
             }
 
-            requests.Add(new RecordedRequest(message, parameters, Options.JsonSerializerOptions));
+            requests.Add(new RecordedRequest(message, parameters, Options.JsonSerializerOptions, test.Redact));
         }
 
         return requests;
     }
 
     /// <summary>
-    /// Asserts the current test sent exactly <paramref name="times"/> requests matching <paramref name="method"/> and
-    /// <paramref name="path"/> (a path or template) and returns them, e.g. to assert on their bodies. Waits up to
-    /// <paramref name="within"/> (default <see cref="WireMockOptions.DefaultTimeout"/>) for them to arrive and returns
-    /// as soon as they have, so calls the application makes asynchronously need no extra handling.
+    /// Asserts that, up to now, the current test caused exactly <paramref name="times"/> requests matching
+    /// <paramref name="method"/> and <paramref name="path"/> (a path or template) and returns them, e.g. to assert on
+    /// their bodies. A request counts as soon as the application has its response, so a call the application awaited is
+    /// always seen. For calls the application makes in the background, pass <paramref name="within"/>: the assertion
+    /// then waits up to that long and returns as soon as the requests have arrived.
     /// </summary>
     public async Task<IReadOnlyList<RecordedRequest>> ShouldHaveBeenCalled(string method, string path, int times = 1, TimeSpan? within = null)
     {
         var test = StoveTestContext.Require();
-        if (times > 0)
-        {
-            try
-            {
-                await Eventually.UntilAsync(
-                    _ => ValueTask.FromResult(Requests(method, path).Count >= times),
-                    within ?? Options.DefaultTimeout,
-                    () => string.Empty,
-                    cancellationToken: test.CancellationToken).ConfigureAwait(false);
-            }
-            catch (StoveTimeoutException)
-            {
-                // Reported below with the actual count.
-            }
-        }
+        // Expecting none means watching for the first one during the whole interval.
+        if (within is { } wait) await WaitForRequests(test, method, path, Math.Max(times, 1), wait).ConfigureAwait(false);
 
         var requests = Requests(method, path);
-        if (requests.Count != times)
-        {
-            throw new StoveAssertionException(
-                $"{DisplayName}: expected {method} {path} to be called {times} time(s) but it was called {requests.Count} time(s).{Environment.NewLine}{DescribeRequests(test)}");
-        }
-
-        return requests;
+        if (requests.Count == times) return requests;
+        var hint = within is null && requests.Count < times
+            ? " This checks the calls made so far; if the application makes this call in the background, pass 'within' to wait for it."
+            : string.Empty;
+        throw new StoveAssertionException(
+            $"{DisplayName}: expected {method} {path} to be called {times} time(s) but it was called {requests.Count} time(s).{hint}{Environment.NewLine}{DescribeRequests(test)}");
     }
 
     /// <summary>
-    /// Asserts the current test sent no request matching <paramref name="method"/> and <paramref name="path"/>.
-    /// Checks once, without waiting.
+    /// Asserts that, up to now, the current test caused no request matching <paramref name="method"/> and
+    /// <paramref name="path"/>.
     /// </summary>
     public async Task ShouldNotHaveBeenCalled(string method, string path) =>
         await ShouldHaveBeenCalled(method, path, times: 0).ConfigureAwait(false);
+
+    /// <summary>
+    /// Asserts that no request matching <paramref name="method"/> and <paramref name="path"/> has been made and none
+    /// arrives during <paramref name="within"/>. Always takes the whole interval unless a request arrives.
+    /// </summary>
+    public async Task ShouldNotHaveBeenCalled(string method, string path, TimeSpan within) =>
+        await ShouldHaveBeenCalled(method, path, times: 0, within).ConfigureAwait(false);
+
+    private async Task WaitForRequests(StoveTestContext test, string method, string path, int count, TimeSpan within)
+    {
+        try
+        {
+            await Eventually.UntilAsync(
+                _ => ValueTask.FromResult(Requests(method, path).Count >= count),
+                within,
+                () => string.Empty,
+                cancellationToken: test.CancellationToken).ConfigureAwait(false);
+        }
+        catch (StoveTimeoutException)
+        {
+            // The caller checks and reports the actual count.
+        }
+    }
 
     /// <inheritdoc />
     public Task OnTestStartedAsync(StoveTestContext test) => Task.CompletedTask;
@@ -305,7 +309,7 @@ public sealed class WireMockSystem
             var request = entry.RequestMessage!;
             var matched = entry.MappingGuid is null ? "UNMATCHED" : "matched";
             output.AppendLine(CultureInfo.InvariantCulture,
-                $"  {request.Method} {request.Url} -> {entry.ResponseMessage?.StatusCode} ({matched}) {Truncate(request.Body)}");
+                $"  {request.Method} {test.Redact(request.Url)} -> {entry.ResponseMessage?.StatusCode} ({matched}) {Truncate(test.Redact(request.Body ?? string.Empty))}");
         }
 
         return output.ToString().TrimEnd();
@@ -322,8 +326,8 @@ public sealed class WireMockSystem
         return header.Value?.FirstOrDefault();
     }
 
-    private static string Truncate(string? body) =>
-        string.IsNullOrEmpty(body) ? string.Empty : body.Length <= 300 ? body : string.Concat(body.AsSpan(0, 300), "...");
+    private static string Truncate(string body) =>
+        body.Length <= 300 ? body : string.Concat(body.AsSpan(0, 300), "...");
 
     /// <inheritdoc />
     public override ValueTask DisposeAsync()

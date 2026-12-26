@@ -1,5 +1,7 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using Confluent.Kafka;
 using Confluent.Kafka.Admin;
 using DotNet.Testcontainers.Builders;
@@ -17,6 +19,9 @@ public sealed class KafkaSystem : ExposingSystem<KafkaOptions, KafkaExposedConfi
     private readonly ScopedMessageBuffer<ObservedRecord> _store;
     private readonly CancellationTokenSource _stopping = new();
     private static readonly TimeSpan MinimumOffsetWait = TimeSpan.FromMilliseconds(250);
+    // Next offset the observer will read, per partition. Written by the observer thread only.
+    private readonly ConcurrentDictionary<TopicPartition, long> _observed = new();
+    private IsolationLevel _observerIsolation = IsolationLevel.ReadCommitted;
     private readonly string _observerGroupId = $"stove-observer-{Guid.NewGuid():N}";
     private KafkaContainer? _container;
     private INetwork? _network;
@@ -121,8 +126,10 @@ public sealed class KafkaSystem : ExposingSystem<KafkaOptions, KafkaExposedConfi
         WaitForMessage(condition, timeout, record => topic is null || record.Topic == topic, "published");
 
     /// <summary>
-    /// Observes for the entire specified interval and fails if a matching message is seen. This is a bounded
-    /// observation guarantee, not proof that no message can arrive after the interval or while the observer is delayed.
+    /// Observes for the entire specified interval and fails if a matching message was published. At the end of the
+    /// interval it waits, up to <see cref="KafkaOptions.DefaultTimeout"/>, until Stove's observer has read everything
+    /// the broker held at that moment, including topics created during the test, and fails when the observer cannot
+    /// catch up. It cannot prove that no message arrives after the interval.
     /// </summary>
     public async Task ShouldNotBePublished<T>(Func<ObservedMessage<T>, bool> condition, TimeSpan within, string? topic = null)
     {
@@ -139,13 +146,10 @@ public sealed class KafkaSystem : ExposingSystem<KafkaOptions, KafkaExposedConfi
             test.CancellationToken.ThrowIfCancellationRequested();
             var changed = _store.Changed.NextChange();
             var matches = await MatchingAsync(test, record => topic is null || record.Topic == topic, condition, firstOnly: true).ConfigureAwait(false);
-            if (matches.Count > 0 && matches[0] is { } message)
-            {
-                throw new StoveAssertionException($"Unexpected {typeof(T).Name} observed at {message.Topic}[{message.Record.Partition}]@{message.Record.Offset}.");
-            }
+            if (matches.Count > 0) throw Unexpected(matches[0]);
 
             var remaining = within - TimeProvider.System.GetElapsedTime(started);
-            if (remaining <= TimeSpan.Zero) return;
+            if (remaining <= TimeSpan.Zero) break;
             try
             {
                 await changed.WaitAsync(remaining, test.CancellationToken).ConfigureAwait(false);
@@ -155,6 +159,77 @@ public sealed class KafkaSystem : ExposingSystem<KafkaOptions, KafkaExposedConfi
                 // Inspect once more at the end of the observation interval.
             }
         }
+
+        var ends = await ObserverCaughtUp(test, topic).ConfigureAwait(false);
+        var late = await MatchingAsync(
+            test,
+            record => ends.TryGetValue(new TopicPartition(record.Topic, record.Partition), out var end) && record.Offset < end,
+            condition,
+            firstOnly: true).ConfigureAwait(false);
+        if (late.Count > 0) throw Unexpected(late[0]);
+    }
+
+    private static StoveAssertionException Unexpected<T>(ObservedMessage<T> message) =>
+        new($"Unexpected {typeof(T).Name} observed at {message.Topic}[{message.Record.Partition}]@{message.Record.Offset}.");
+
+    /// <summary>
+    /// Takes the end offset of every observed partition and waits until the observer has read up to it. The observer
+    /// finds a new topic only at its next metadata refresh, so "nothing seen yet" alone does not mean "nothing there".
+    /// </summary>
+    private async Task<IReadOnlyDictionary<TopicPartition, long>> ObserverCaughtUp(StoveTestContext test, string? topic)
+    {
+        Dictionary<TopicPartition, long>? ends = null;
+        var behind = new List<TopicPartition>();
+        await Eventually.UntilAsync(
+            async ct =>
+            {
+                _store.Snapshot(test); // Throws when the observer has stopped; waiting for it would be pointless.
+                try
+                {
+                    var partitions = await ObservedPartitions(topic, ct).ConfigureAwait(false);
+                    ends ??= await EndOffsets(partitions).ConfigureAwait(false);
+                    // A topic deleted meanwhile, for example by a parallel test, can never be caught up with.
+                    foreach (var gone in ends.Keys.Except(partitions).ToList()) ends.Remove(gone);
+                }
+                catch (KafkaException ex) when (!ex.Error.IsFatal)
+                {
+                    return false; // For example a topic that is still electing its leader.
+                }
+
+                behind = ends.Where(e => e.Value > 0 && _observed.GetValueOrDefault(e.Key) < e.Value).Select(e => e.Key).ToList();
+                return behind.Count == 0;
+            },
+            Options.DefaultTimeout,
+            () => "Message observation incomplete: Stove's observer has not read everything the broker holds, so the absence of a message cannot be established. "
+                + (ends is null
+                    ? "The broker did not report the end offsets of the observed topics."
+                    : $"Behind on: {string.Join(", ", behind.Take(10).Select(p => $"{p.Topic}[{p.Partition.Value}] at {_observed.GetValueOrDefault(p)} of {ends[p]}"))}."),
+            cancellationToken: test.CancellationToken).ConfigureAwait(false);
+        return ends!;
+    }
+
+    private async Task<List<TopicPartition>> ObservedPartitions(string? topic, CancellationToken cancellationToken)
+    {
+        // Metadata for all topics: asking for one by name could create it.
+        var metadata = await Task.Run(() => Admin.GetMetadata(Options.DefaultTimeout), cancellationToken).ConfigureAwait(false);
+        return metadata.Topics
+            .Where(t => (topic is null || t.Topic == topic) && IsObserved(t.Topic))
+            .SelectMany(t => t.Partitions.Select(p => new TopicPartition(t.Topic, p.PartitionId)))
+            .ToList();
+    }
+
+    // librdkafka treats a subscription starting with ^ as a regular expression and anything else as a topic name.
+    private bool IsObserved(string topic) => Options.ObservedTopicsPattern.StartsWith('^')
+        ? Regex.IsMatch(topic, Options.ObservedTopicsPattern)
+        : topic == Options.ObservedTopicsPattern;
+
+    private async Task<Dictionary<TopicPartition, long>> EndOffsets(List<TopicPartition> partitions)
+    {
+        if (partitions.Count == 0) return [];
+        var result = await Admin.ListOffsetsAsync(
+            partitions.Select(p => new TopicPartitionOffsetSpec { TopicPartition = p, OffsetSpec = OffsetSpec.Latest() }),
+            new ListOffsetsOptions { IsolationLevel = _observerIsolation, RequestTimeout = Options.DefaultTimeout }).ConfigureAwait(false);
+        return result.ResultInfos.ToDictionary(r => r.TopicPartitionOffsetError.TopicPartition, r => r.TopicPartitionOffsetError.Offset.Value);
     }
 
     /// <summary>
@@ -220,7 +295,7 @@ public sealed class KafkaSystem : ExposingSystem<KafkaOptions, KafkaExposedConfi
         foreach (var record in records.TakeLast(50))
         {
             content.AppendLine(CultureInfo.InvariantCulture,
-                $"  {record.Topic}[{record.Partition}]@{record.Offset} key={record.KeyAsString ?? "(null)"} value={Truncate(record.ValueAsString)}");
+                $"  {record.Topic}[{record.Partition}]@{record.Offset} key={record.KeyAsString ?? "(null)"} value={Truncate(test, record.ValueAsString)}");
         }
 
         return Task.FromResult<FailureDetails?>(new FailureDetails(Name is null ? "kafka" : $"kafka '{Name}'", content.ToString().TrimEnd()));
@@ -292,7 +367,7 @@ public sealed class KafkaSystem : ExposingSystem<KafkaOptions, KafkaExposedConfi
         var records = Owned(test).ToList();
         return records.Count == 0
             ? "No messages were observed for this test."
-            : "Observed: " + string.Join("; ", records.TakeLast(10).Select(r => $"{r.Topic}@{r.Offset} {Truncate(r.ValueAsString)}"));
+            : "Observed: " + string.Join("; ", records.TakeLast(10).Select(r => $"{r.Topic}@{r.Offset} {Truncate(test, r.ValueAsString)}"));
     }
 
     private async Task<IReadOnlyList<string>> ConsumerGroups(string? requested, CancellationToken cancellationToken)
@@ -334,7 +409,20 @@ public sealed class KafkaSystem : ExposingSystem<KafkaOptions, KafkaExposedConfi
             AllowAutoCreateTopics = false,
         });
 
-        var consumer = new ConsumerBuilder<byte[]?, byte[]?>(config).SetErrorHandler((_, _) => { }).Build();
+        // End-of-partition events move the position past records the consumer never returns, such as transaction markers.
+        config.EnablePartitionEof = true;
+        _observerIsolation = config.IsolationLevel ?? IsolationLevel.ReadCommitted;
+
+        var consumer = new ConsumerBuilder<byte[]?, byte[]?>(config)
+            .SetErrorHandler((_, _) => { })
+            // The observer commits nothing, so without this every new topic (a rebalance) would make it read all
+            // partitions from the beginning again and report the same messages twice.
+            .SetPartitionsAssignedHandler((c, assigned) =>
+            {
+                foreach (var gone in _observed.Keys.Except(assigned.Concat(c.Assignment)).ToList()) _observed.TryRemove(gone, out _);
+                return assigned.Select(p => new TopicPartitionOffset(p, _observed.TryGetValue(p, out var next) ? next : Offset.Unset)).ToList();
+            })
+            .Build();
         consumer.Subscribe(Options.ObservedTopicsPattern);
 
         return Task.Factory.StartNew(() =>
@@ -346,7 +434,12 @@ public sealed class KafkaSystem : ExposingSystem<KafkaOptions, KafkaExposedConfi
                     try
                     {
                         var result = consumer.Consume(TimeSpan.FromMilliseconds(100));
-                        if (result?.Message is { } message && !result.IsPartitionEOF)
+                        if (result is null) continue;
+                        if (result.IsPartitionEOF)
+                        {
+                            _observed[result.TopicPartition] = result.Offset.Value;
+                        }
+                        else if (result.Message is { } message)
                         {
                             var record = new ObservedRecord(
                                 result.Topic,
@@ -361,6 +454,7 @@ public sealed class KafkaSystem : ExposingSystem<KafkaOptions, KafkaExposedConfi
                             _store.Add(record, (long)(record.Key?.Length ?? 0) + (record.Value?.Length ?? 0)
                                 + Encoding.UTF8.GetByteCount(record.Topic) + record.Headers.Sum(h => (long)Encoding.UTF8.GetByteCount(h.Key) + Encoding.UTF8.GetByteCount(h.Value)),
                                 record.Header(StoveHeaders.TestId), record.Header(StoveHeaders.Traceparent));
+                            _observed[result.TopicPartition] = result.Offset.Value + 1;
                         }
                     }
                     catch (ConsumeException ex) when (!ex.Error.IsFatal)
@@ -389,8 +483,12 @@ public sealed class KafkaSystem : ExposingSystem<KafkaOptions, KafkaExposedConfi
         return config;
     }
 
-    private static string Truncate(string? value) =>
-        value is null ? "(null)" : value.Length <= 200 ? value : string.Concat(value.AsSpan(0, 200), "...");
+    private static string Truncate(StoveTestContext test, string? value)
+    {
+        if (value is null) return "(null)";
+        var safe = test.Redact(value);
+        return safe.Length <= 200 ? safe : string.Concat(safe.AsSpan(0, 200), "...");
+    }
 
     /// <inheritdoc />
     public override async ValueTask DisposeAsync()

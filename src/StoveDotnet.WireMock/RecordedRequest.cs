@@ -6,10 +6,13 @@ namespace StoveDotnet.WireMock;
 /// <summary>A request a WireMock instance received during the current test.</summary>
 public sealed class RecordedRequest
 {
+    private const int MaxShownBodyLength = 2048;
     private readonly JsonSerializerOptions _jsonSerializerOptions;
+    private readonly Func<string, string> _redact;
 
-    internal RecordedRequest(IRequestMessage message, IReadOnlyDictionary<string, string> pathParameters, JsonSerializerOptions jsonSerializerOptions)
+    internal RecordedRequest(IRequestMessage message, IReadOnlyDictionary<string, string> pathParameters, JsonSerializerOptions jsonSerializerOptions, Func<string, string> redact)
     {
+        _redact = redact;
         _jsonSerializerOptions = jsonSerializerOptions;
         Method = message.Method;
         Path = message.Path;
@@ -57,7 +60,7 @@ public sealed class RecordedRequest
         var json = Body ?? (BodyBytes is null ? null : System.Text.Encoding.UTF8.GetString(BodyBytes));
         if (string.IsNullOrEmpty(json))
         {
-            throw new InvalidOperationException($"{Method} {Url} has no body to deserialize as {typeof(T).Name}.");
+            throw new InvalidOperationException($"{this} has no body to deserialize as {typeof(T).Name}.");
         }
 
         try
@@ -67,12 +70,14 @@ public sealed class RecordedRequest
         }
         catch (JsonException ex)
         {
-            throw new InvalidOperationException($"Could not deserialize the body of {Method} {Url} as {typeof(T).Name}: {json}", ex);
+            var shown = _redact(json);
+            if (shown.Length > MaxShownBodyLength) shown = shown[..MaxShownBodyLength] + "… [truncated]";
+            throw new InvalidOperationException($"Could not deserialize the body of {this} as {typeof(T).Name}: {shown}", ex);
         }
     }
 
-    /// <summary>Method and URL.</summary>
-    public override string ToString() => $"{Method} {Url}";
+    /// <summary>Method and URL, without secrets in the URL.</summary>
+    public override string ToString() => $"{Method} {_redact(Url)}";
 
     private static Dictionary<string, IReadOnlyList<string>> ToReadOnly(IEnumerable<KeyValuePair<string, IEnumerable<string>>>? values)
     {
