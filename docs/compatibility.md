@@ -16,7 +16,7 @@ A checkmark means the capability is exercised by the default-branch CI pipeline.
 | Test runner | `Microsoft.Testing.Platform` | ✅ CI verified |
 | CI operating system | GitHub-hosted `ubuntu-latest` | ✅ CI verified |
 | Container runtime | Docker API through Testcontainers on the GitHub runner | ✅ CI verified |
-| Windows and macOS | Not in the CI matrix | Not claimed |
+| Windows and macOS | Suites without containers | Not claimed |
 | Podman | Supported as a Docker-compatible local runtime | Not continuously verified |
 
 ## Test frameworks

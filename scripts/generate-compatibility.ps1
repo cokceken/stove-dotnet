@@ -100,7 +100,7 @@ Add-Line "| .NET SDK | ``$sdkVersion`` with ``$($global.sdk.rollForward)`` roll-
 Add-Line "| Test runner | ``$testRunner`` | ✅ CI verified |"
 Add-Line '| CI operating system | GitHub-hosted `ubuntu-latest` | ✅ CI verified |'
 Add-Line '| Container runtime | Docker API through Testcontainers on the GitHub runner | ✅ CI verified |'
-Add-Line '| Windows and macOS | Not in the CI matrix | Not claimed |'
+Add-Line '| Windows and macOS | Suites without containers | Not claimed |'
 Add-Line '| Podman | Supported as a Docker-compatible local runtime | Not continuously verified |'
 Add-Line
 Add-Line '## Test frameworks'

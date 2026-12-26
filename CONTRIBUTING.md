@@ -56,6 +56,10 @@ hosting/module dependencies and keep OrderService focused on composition. See [m
 for the coverage expected of new modules. Add each suite to `.github/workflows/test-suites.yml`; CI and release both
 run that matrix before packaging.
 
+The suites that start no containers also run on Windows in CI, and on macOS in `.github/workflows/macos.yml` after each
+merge to `main`. Pull requests and releases do not wait for macOS, because GitHub often has no free runner and cancels
+the job after 15 minutes. Start that workflow by hand on a branch whose change could behave differently on macOS.
+
 ## Agent skill
 
 - **One copy:** `plugins/stove-dotnet/skills/stove-dotnet/`. It lives inside the Claude Code plugin because the plugin
