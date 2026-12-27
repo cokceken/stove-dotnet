@@ -123,7 +123,7 @@ public sealed partial class RedactionOptions
     [GeneratedRegex("""(?<![\w\-."])(?<name>[\w\-.]{1,64}): +""", RegexOptions.CultureInvariant)]
     private static partial Regex LabelName();
 
-    [GeneratedRegex("""\G[^\s"]+""", RegexOptions.CultureInvariant)]
+    [GeneratedRegex("""\G(?:"[^"\r\n]*"?|'[^'\r\n]*'?|[^\s"]+)""", RegexOptions.CultureInvariant)]
     private static partial Regex Word();
 
     [GeneratedRegex("""(?<=://)[^/\s:@"]{1,256}:[^/\s@"]{1,256}(?=@)""", RegexOptions.CultureInvariant)]

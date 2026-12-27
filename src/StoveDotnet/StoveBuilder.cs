@@ -5,6 +5,7 @@ public sealed class StoveBuilder
 {
     private readonly SystemRegistry _registry = new();
     private readonly List<ApplicationRegistration> _applications = [];
+    private int _started;
 
     private StoveBuilder()
     {
@@ -54,9 +55,15 @@ public sealed class StoveBuilder
         return this;
     }
 
-    /// <summary>Starts every system, then the application, and returns the running <see cref="Stove"/>.</summary>
+    /// <summary>
+    /// Starts every system, then the application, and returns the running <see cref="Stove"/>. A builder starts one
+    /// environment; create another builder for a second one or to try again after a failure.
+    /// </summary>
     public async Task<Stove> StartAsync(CancellationToken cancellationToken = default)
     {
+        // The registered systems hold their containers and clients, so a second start would replace and leak them.
+        if (Interlocked.Exchange(ref _started, 1) == 1)
+            throw new InvalidOperationException("This StoveBuilder was already started. Create a new builder for each environment.");
         var stove = new Stove(_registry, _applications.ToArray(), Options);
         try
         {

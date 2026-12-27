@@ -102,7 +102,7 @@ public sealed class KafkaOptions : SystemOptions<KafkaExposedConfiguration>
     /// <summary>Topics Stove observes, as a librdkafka regex subscription. Internal topics are excluded by default.</summary>
     public string ObservedTopicsPattern { get; set; } = "^[^_].*";
 
-    /// <summary>Extra client settings (e.g. security) applied to Stove's producer, observer consumer and admin client.</summary>
+    /// <summary>Extra client settings (e.g. SASL) applied to Stove's producer, observer consumer and admin client.</summary>
     public Action<ClientConfig>? ConfigureClient { get; set; }
 
     /// <summary>Run before the application starts, in ascending order; typically creates topics.</summary>

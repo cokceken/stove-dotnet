@@ -3,6 +3,7 @@ using StoveDotnet.SchemaRegistry;
 using WireMock.RequestBuilders;
 using WireMock.ResponseBuilders;
 using WireMock.Server;
+using WireMock.Settings;
 using Xunit;
 
 namespace StoveDotnet.Kafka.UnitTests;
@@ -32,6 +33,20 @@ public sealed class SecurityAndRegistryTests
     }
 
     [Theory]
+    [InlineData(KafkaSecurityMode.Plaintext, SecurityProtocol.SaslPlaintext, SecurityProtocol.SaslPlaintext)]
+    [InlineData(KafkaSecurityMode.Plaintext, SecurityProtocol.SaslSsl, SecurityProtocol.SaslSsl)]
+    [InlineData(KafkaSecurityMode.Plaintext, SecurityProtocol.Ssl, SecurityProtocol.Ssl)]
+    [InlineData(KafkaSecurityMode.Tls, SecurityProtocol.SaslSsl, SecurityProtocol.SaslSsl)]
+    [InlineData(KafkaSecurityMode.Tls, SecurityProtocol.SaslPlaintext, SecurityProtocol.SaslSsl)]
+    [InlineData(KafkaSecurityMode.Tls, SecurityProtocol.Plaintext, SecurityProtocol.Ssl)]
+    public void Transport_never_downgrades_or_drops_the_authentication_of_the_client(KafkaSecurityMode mode, SecurityProtocol configured, SecurityProtocol expected)
+    {
+        var config = new ClientConfig { SecurityProtocol = configured };
+        new KafkaSecurityOptions { Mode = mode, CaCertificateLocation = "ca.pem" }.ApplyTo(config);
+        Assert.Equal(expected, config.SecurityProtocol);
+    }
+
+    [Theory]
     [InlineData(KafkaSecurityMode.Tls)]
     [InlineData(KafkaSecurityMode.MutualTls)]
     public async Task Missing_certificates_fail_before_container_start(KafkaSecurityMode mode)
@@ -43,7 +58,7 @@ public sealed class SecurityAndRegistryTests
     [Fact]
     public async Task Existing_registry_supports_migration_skip_and_cleanup_without_removing_endpoint()
     {
-        using var server = WireMockServer.Start();
+        using var server = WireMockServer.Start(new WireMockServerSettings { Urls = ["http://127.0.0.1:0"] });
         server.Given(Request.Create().WithPath("/subjects").UsingGet()).RespondWith(Response.Create().WithStatusCode(200).WithBody("[]"));
         var migrations = 0;
         var cleanups = 0;

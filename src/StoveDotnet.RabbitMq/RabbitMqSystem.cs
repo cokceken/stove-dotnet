@@ -113,7 +113,7 @@ public sealed class RabbitMqSystem : ExposingSystem<RabbitMqOptions, RabbitMqExp
             await using var channel = await Connection.CreateChannelAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
             await Options.Migrations.RunAsync(new(Connection, channel, exposed), cancellationToken).ConfigureAwait(false);
         }
-        _publisher = await Connection.CreateChannelAsync(new CreateChannelOptions(true, true), cancellationToken).ConfigureAwait(false);
+        _publisher = await CreatePublisher(cancellationToken).ConfigureAwait(false);
         if (Options.Bindings.Count == 0) return;
         _observer = await Connection.CreateChannelAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
         _observer.ChannelShutdownAsync += (_, args) => { ObserverFailed($"observer channel closed: {args.ReplyText}"); return Task.CompletedTask; };
@@ -140,6 +140,9 @@ public sealed class RabbitMqSystem : ExposingSystem<RabbitMqOptions, RabbitMqExp
         await _observer.BasicConsumeAsync(queue.QueueName, false, consumer, cancellationToken).ConfigureAwait(false);
     }
 
+    private Task<IChannel> CreatePublisher(CancellationToken cancellationToken) =>
+        Connection.CreateChannelAsync(new CreateChannelOptions(true, true), cancellationToken);
+
     /// <summary>Publishes JSON, awaiting broker confirms. Mandatory routing defaults on; a route can be satisfied by Stove's queue alone.</summary>
     public Task Publish<T>(string exchange, string routingKey, T message, IDictionary<string, string>? headers = null, bool mandatory = true) =>
         PublishRaw(exchange, routingKey, JsonSerializer.SerializeToUtf8Bytes(message, Options.JsonSerializerOptions), headers, mandatory, "application/json");
@@ -158,8 +161,16 @@ public sealed class RabbitMqSystem : ExposingSystem<RabbitMqOptions, RabbitMqExp
         await _publishLock.WaitAsync(test.CancellationToken).ConfigureAwait(false);
         try
         {
-            await (_publisher ?? throw new InvalidOperationException("RabbitMQ is not running."))
-                .BasicPublishAsync(exchange, routingKey, mandatory, properties, body, test.CancellationToken).ConfigureAwait(false);
+            var publisher = _publisher ?? throw new InvalidOperationException("RabbitMQ is not running.");
+            if (!publisher.IsOpen)
+            {
+                // The broker closes the channel after an error such as a missing exchange. That belongs to the test that
+                // caused it, not to the ones that publish later.
+                await publisher.DisposeAsync().ConfigureAwait(false);
+                _publisher = publisher = await CreatePublisher(test.CancellationToken).ConfigureAwait(false);
+            }
+
+            await publisher.BasicPublishAsync(exchange, routingKey, mandatory, properties, body, test.CancellationToken).ConfigureAwait(false);
         }
         finally { _publishLock.Release(); }
     }
@@ -175,7 +186,7 @@ public sealed class RabbitMqSystem : ExposingSystem<RabbitMqOptions, RabbitMqExp
         var test = StoveTestContext.Require();
         RabbitMqMessage<T>? match = null;
         await Eventually.UntilAsync(_ => ValueTask.FromResult((match = Matching<T>(test, exchange, routingKey).FirstOrDefault(condition)) is not null),
-            timeout ?? Options.DefaultTimeout, () => $"No {typeof(T).Name} matching the condition reached RabbitMQ observation bindings.", _store.Changed, cancellationToken: test.CancellationToken).ConfigureAwait(false);
+            timeout ?? Options.DefaultTimeout, () => $"No {typeof(T).Name} matching the condition reached RabbitMQ observation bindings. {DescribeRoutes(test)}", _store.Changed, cancellationToken: test.CancellationToken).ConfigureAwait(false);
         return match!;
     }
 
@@ -193,7 +204,12 @@ public sealed class RabbitMqSystem : ExposingSystem<RabbitMqOptions, RabbitMqExp
         {
             test.CancellationToken.ThrowIfCancellationRequested();
             var change = _store.Changed.NextChange();
-            if (Matching<T>(test, exchange, routingKey).Any(condition)) throw new StoveAssertionException($"Unexpected {typeof(T).Name} reached RabbitMQ observation bindings.");
+            if (Matching<T>(test, exchange, routingKey).FirstOrDefault(condition) is { } unexpected)
+            {
+                throw new StoveAssertionException($"Unexpected {typeof(T).Name} reached RabbitMQ observation bindings at {Route(unexpected.Record)}. "
+                    + "JSON of another type also matches when its fields are optional; pass exchange or routingKey to narrow it.");
+            }
+
             var remaining = within - TimeProvider.System.GetElapsedTime(started);
             if (remaining <= TimeSpan.Zero) return;
             try { await change.WaitAsync(remaining, test.CancellationToken).ConfigureAwait(false); }
@@ -226,6 +242,14 @@ public sealed class RabbitMqSystem : ExposingSystem<RabbitMqOptions, RabbitMqExp
         var lines = snapshot.Records.TakeLast(50).Select(r => $"  {r.Exchange}/{r.RoutingKey}: {r.Body.Length} bytes, message id={r.MessageId}");
         return Task.FromResult<FailureDetails?>(new(Name is null ? "rabbitmq" : $"rabbitmq '{Name}'",
             $"Observed {snapshot.Records.Count} messages on {ObservationQueue ?? "(no bindings)"}.\n{snapshot.Error}\n" + string.Join("\n", lines)));
+    }
+
+    private static string Route(RabbitMqRecord record) => $"{record.Exchange}/{record.RoutingKey}";
+
+    private string DescribeRoutes(StoveTestContext test)
+    {
+        var routes = _store.Inspect(test).Records.GroupBy(Route).Select(g => $"{g.Key} x{g.Count()}").ToList();
+        return routes.Count == 0 ? "No messages were observed for this test." : $"Observed: {string.Join(", ", routes.Take(20))}.";
     }
 
     private void ObserverFailed(string error) { if (Volatile.Read(ref _disposed) == 0) _store.Fail("RabbitMQ " + error); }

@@ -8,6 +8,7 @@ using StoveDotnet.SchemaRegistry;
 using WireMock.RequestBuilders;
 using WireMock.ResponseBuilders;
 using WireMock.Server;
+using WireMock.Settings;
 using Xunit;
 
 namespace StoveDotnet.Kafka.UnitTests;
@@ -17,7 +18,7 @@ public sealed class AvroTests
     [Fact]
     public async Task Missing_setup_schema_fails_without_registering_on_publish()
     {
-        using var server = WireMockServer.Start();
+        using var server = WireMockServer.Start(new WireMockServerSettings { Urls = ["http://127.0.0.1:0"] });
         server.Given(Request.Create().WithPath("/subjects/orders-value").UsingPost())
             .RespondWith(Response.Create().WithStatusCode(404).WithBody("{\"error_code\":40403,\"message\":\"Schema not found\"}"));
         using var client = new CachedSchemaRegistryClient(new SchemaRegistryConfig { Url = server.Url });
@@ -100,7 +101,7 @@ public sealed class AvroTests
 
     private static WireMockServer Registry()
     {
-        var server = WireMockServer.Start();
+        var server = WireMockServer.Start(new WireMockServerSettings { Urls = ["http://127.0.0.1:0"] });
         var schema = new GeneratedEvent().Schema.ToString();
         server.Given(Request.Create().WithPath("/subjects/orders-value").UsingPost())
             .RespondWith(Response.Create().WithStatusCode(200).WithBodyAsJson(new { id = 42, version = 1, subject = "orders-value", schema }));

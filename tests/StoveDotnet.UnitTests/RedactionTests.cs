@@ -15,6 +15,8 @@ public sealed class RedactionTests
     [InlineData("""{"items":[{"id":7,"password":"hunter2"}],"data":"q=1&token=hunter2"}""", """{"items":[{"id":7,"password":"[redacted]"}],"data":"q=1&token=[redacted]"}""")]
     [InlineData("""{"payload":"{\"token\":\"a\\\"hunter2\",\"id\":7}"}""", """{"payload":"{\"token\":\"[redacted]\",\"id\":7}"}""")]
     [InlineData("login: password: hunter2 ok", "login: password: [redacted] ok")]
+    [InlineData("login: password: \"hunter2 hunter2\" ok", "login: password: [redacted] ok")]
+    [InlineData("login: password: 'hunter2 hunter2' ok", "login: password: [redacted] ok")]
     [InlineData("GET http://x/cb?code=1&access_token=hunter2&page=2 -> 200", "GET http://x/cb?code=1&access_token=[redacted]&page=2 -> 200")]
     [InlineData("Host=db;Username=app;Password=hunter2;Pooling=true", "Host=db;Username=app;Password=[redacted];Pooling=true")]
     [InlineData("Endpoint=sb://x/;SharedAccessKeyName=Root;SharedAccessKey=hunter2=;", "Endpoint=sb://x/;SharedAccessKeyName=Root;SharedAccessKey=[redacted];")]

@@ -56,9 +56,10 @@ Requests sent (1):
 
 The report does not depend on how the test asserted. `http` lists the requests the test sent with their status and a
 bounded, redacted response body, so a plain `Assert.Equal(HttpStatusCode.Created, response.StatusCode)` still shows
-what the application answered. `application logs` come from the in-process host and need no OpenTelemetry setup:
-the application's own categories from Information, framework categories from Warning, with exception stack traces.
-Warnings and errors written outside any trace while the test ran (startup, background services) are listed separately
+what the application answered. `wiremock` lists the calls the application made: identical ones once with their count,
+and the latest 50 when there are more different ones. `application logs` come from the in-process host and need no
+OpenTelemetry setup: the application's own categories from Information, framework categories from Warning, with
+exception stack traces. Warnings and errors written outside any trace while the test ran (startup, background services) are listed separately
 and marked as not test-correlated. The telemetry section shows the trace tree: each line names the span, the
 activity source that created it, its kind and duration, and for a failed span the error type or message. Spans that
 had started but not finished when the report was built are counted below the tree.

@@ -97,6 +97,27 @@ public sealed class RabbitMqTests(RabbitFixture fixture) : IClassFixture<RabbitF
     });
 
     [Fact]
+    public Task A_publish_to_a_missing_exchange_does_not_break_later_publishes() => fixture.Stove.Test(async t =>
+    {
+        await Assert.ThrowsAnyAsync<Exception>(() => t.RabbitMq("Primary").Publish("no-such-exchange", "x", new TestWork("lost", "hello")).WaitAsync(TimeSpan.FromSeconds(20), t.CancellationToken));
+        var id = Guid.NewGuid().ToString();
+        await t.RabbitMq("Primary").Publish("orders", "orders.observer-only", new TestWork(id, "hello"));
+        await t.RabbitMq("Primary").ShouldBePublished<TestWork>(m => m.Value.Id == id);
+    });
+
+    [Fact]
+    public Task Failed_observations_name_the_route_of_what_was_seen() => fixture.Stove.Test(async t =>
+    {
+        var id = Guid.NewGuid().ToString();
+        await t.RabbitMq("Primary").Publish("orders", "orders.observer-only", new TestWork(id, "hello"));
+        await t.RabbitMq("Primary").ShouldBePublished<TestWork>(m => m.Value.Id == id);
+        var unexpected = await Assert.ThrowsAsync<StoveAssertionException>(() => t.RabbitMq("Primary").ShouldNotBePublished<TestWork>(m => m.Value.Id == id, TimeSpan.FromMilliseconds(100)));
+        Assert.Contains("orders/orders.observer-only", unexpected.Message, StringComparison.Ordinal);
+        var missing = await Assert.ThrowsAsync<StoveTimeoutException>(() => t.RabbitMq("Primary").ShouldBePublished<TestWork>(m => m.Value.Id == "other", TimeSpan.FromMilliseconds(100)));
+        Assert.Contains("orders/orders.observer-only", missing.Message, StringComparison.Ordinal);
+    });
+
+    [Fact]
     public Task Named_instances_route_identical_ids_independently() => fixture.Stove.Test(async t =>
     {
         var id = Guid.NewGuid().ToString();

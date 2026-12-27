@@ -165,11 +165,12 @@ public sealed class HttpClientSystem : IPluggedSystem, IAfterApplicationsStarted
         var test = StoveTestContext.Require();
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(test.CancellationToken, cancellationToken);
         var requestBody = _options.Diagnostics.IncludeRequestBody && request.Content is not null
-            ? _options.Diagnostics.Body(await request.Content.ReadAsStringAsync(linked.Token).ConfigureAwait(false), request: true) : null;
+            ? _options.Diagnostics.Body(await request.Content.ReadAsStringAsync(linked.Token).ConfigureAwait(false), test.Redact, request: true) : null;
         var watch = Stopwatch.StartNew();
         using var response = await SendCore(test, request, requestBody, watch, linked.Token).ConfigureAwait(false);
         var rawBody = await response.Content.ReadAsStringAsync(linked.Token).ConfigureAwait(false);
-        var shownBody = _options.Diagnostics.Body(rawBody);
+        var fullBody = _options.Diagnostics.Body(rawBody, test.Redact);
+        var shownBody = fullBody;
         if (response.IsSuccessStatusCode && shownBody.Length > MaxSuccessBodyLength) shownBody = shownBody[..MaxSuccessBodyLength] + "… [truncated]";
         Record(test, request, requestBody, watch, $"{(int)response.StatusCode} {response.StatusCode}",
             $"Response body: {(rawBody.Length == 0 ? "(empty)" : shownBody)}");
@@ -179,7 +180,7 @@ public sealed class HttpClientSystem : IPluggedSystem, IAfterApplicationsStarted
             + $"Request headers:\n{_options.Diagnostics.Headers(request.Headers)}\n"
             + (requestBody is null ? "" : $"Request body: {requestBody}\n")
             + $"Response headers:\n{_options.Diagnostics.Headers(response.Headers)}\n{_options.Diagnostics.Headers(response.Content.Headers)}\n"
-            + $"Response body: {_options.Diagnostics.Body(rawBody)}";
+            + $"Response body: {fullBody}";
         return new StoveHttpResponse(response.StatusCode, responseHeaders, rawBody, test.Redact(diagnostic));
     }
 

@@ -166,6 +166,24 @@ public sealed class HttpResponseTests
         }, TestContext.Current.CancellationToken);
     }
 
+    [Fact]
+    public async Task Project_specific_redaction_sees_values_that_the_preview_cuts()
+    {
+        await using var stove = await StoveBuilder.Create()
+            .Configure(o => o.Redaction.Redact = text => text.Replace("ann@example.com", "[email]", StringComparison.Ordinal))
+            .WithWireMock().WithHttpClient(o => { o.BaseAddress = new Uri("http://localhost"); o.Diagnostics.MaxBodyLength = 100; })
+            .StartAsync(TestContext.Current.CancellationToken);
+        var failure = await Assert.ThrowsAsync<StoveTestFailedException>(() => stove.Test(async t =>
+        {
+            // The limit falls inside the address.
+            t.WireMock().MockGet("/mail", statusCode: 500, responseBody: new string('x', 95) + "ann@example.com" + new string('y', 5000));
+            var response = await t.Http().Get(new Uri(t.WireMock().ExposedConfiguration.BaseUrl, "/mail").ToString());
+            response.Expect(HttpStatusCode.OK);
+        }, TestContext.Current.CancellationToken));
+        Assert.DoesNotContain("xann@", failure.ToString(), StringComparison.Ordinal);
+        Assert.Contains("[truncated]", failure.InnerException!.Message, StringComparison.Ordinal);
+    }
+
     private sealed record Payload(string Value);
     private enum OrderStatus { Created }
     private sealed record EnumPayload(OrderStatus Status);

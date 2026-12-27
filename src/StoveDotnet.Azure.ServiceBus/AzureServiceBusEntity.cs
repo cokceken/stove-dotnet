@@ -124,7 +124,13 @@ public sealed class AzureServiceBusEntity
                 await receiver.AbandonMessageAsync(message, cancellationToken: test.CancellationToken).ConfigureAwait(false);
                 throw new StoveAssertionException($"The next message on '{Path}' belongs to another or no test. Receive is destructive and requires an exclusive entity when tests overlap.");
             }
-            var decoded = Deserialize<T>(message) ?? throw new StoveAssertionException($"Message '{message.MessageId}' on '{Path}' is not valid {typeof(T).Name} JSON.");
+            if (Deserialize<T>(message) is not { } decoded)
+            {
+                // Without this the message stays locked, and looks lost, until the broker's lock expires.
+                await receiver.AbandonMessageAsync(message, cancellationToken: test.CancellationToken).ConfigureAwait(false);
+                throw new StoveAssertionException($"Message '{message.MessageId}' on '{Path}' is not valid {typeof(T).Name} JSON.");
+            }
+
             return new AzureServiceBusDelivery<T>(decoded.Value, message, receiver, test.CancellationToken);
         }
         catch

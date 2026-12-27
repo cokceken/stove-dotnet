@@ -8,6 +8,7 @@ using WireMock.RequestBuilders;
 using WireMock.ResponseBuilders;
 using WireMock.Server;
 using WireMock.Settings;
+using WireMock.Types;
 
 namespace StoveDotnet.WireMock;
 
@@ -36,7 +37,11 @@ public sealed class WireMockOptions : SystemOptions<WireMockExposedConfiguration
     /// </summary>
     public bool ScopeStubsToTest { get; set; }
 
-    /// <summary>Additional WireMock.Net server settings.</summary>
+    /// <summary>
+    /// Additional WireMock.Net server settings. The server listens on 127.0.0.1 only; set
+    /// <see cref="WireMockServerSettings.Urls"/>, for example to <c>http://*:0</c>, to let containers or other machines
+    /// reach it.
+    /// </summary>
     public Action<WireMockServerSettings>? ConfigureSettings { get; set; }
 }
 
@@ -44,6 +49,7 @@ public sealed class WireMockOptions : SystemOptions<WireMockExposedConfiguration
 public sealed class WireMockSystem
     : ExposingSystem<WireMockOptions, WireMockExposedConfiguration>, IRunAware, ITestScopeAware, IFailureDetailsProvider
 {
+    private const int MaxDescribedLines = 50;
     private readonly ConcurrentDictionary<string, ConcurrentBag<Guid>> _stubsByTest = new(StringComparer.Ordinal);
     private WireMockServer? _server;
 
@@ -64,11 +70,25 @@ public sealed class WireMockSystem
     {
         var settings = new WireMockServerSettings { Port = Options.Port, StartAdminInterface = false };
         Options.ConfigureSettings?.Invoke(settings);
+        if (settings.Urls is not { Length: > 0 }) settings.Urls = LoopbackUrls(settings);
         _server = WireMockServer.Start(settings);
 
         var baseUrl = new Uri(_server.Url!);
         Expose(new WireMockExposedConfiguration(baseUrl, baseUrl.Host, _server.Port));
         return Task.CompletedTask;
+    }
+
+    // WireMock.Net itself listens on every network interface when it is given only a port.
+    private static string[] LoopbackUrls(WireMockServerSettings settings)
+    {
+        var port = settings.Port ?? 0;
+        var scheme = settings.HostingScheme ?? (settings.UseSSL == true ? HostingScheme.Https : HostingScheme.Http);
+        return scheme switch
+        {
+            HostingScheme.Https => [$"https://127.0.0.1:{port}"],
+            HostingScheme.HttpAndHttps => [$"http://127.0.0.1:{port}", "https://127.0.0.1:0"],
+            _ => [$"http://127.0.0.1:{port}"],
+        };
     }
 
     /// <summary>
@@ -304,12 +324,16 @@ public sealed class WireMockSystem
         }
 
         var output = new StringBuilder().AppendLine(CultureInfo.InvariantCulture, $"Requests received ({entries.Count}):");
-        foreach (var entry in entries)
+        // A polling application repeats the same request; print it once with a count.
+        var lines = entries.GroupBy(e => (e.RequestMessage!.Method, e.RequestMessage.Url, e.RequestMessage.Body, e.ResponseMessage?.StatusCode, Matched: e.MappingGuid is not null))
+            .ToList();
+        if (lines.Count > MaxDescribedLines) output.AppendLine(CultureInfo.InvariantCulture, $"  ({lines.Count - MaxDescribedLines} earlier different requests not shown)");
+        foreach (var line in lines.TakeLast(MaxDescribedLines))
         {
-            var request = entry.RequestMessage!;
-            var matched = entry.MappingGuid is null ? "UNMATCHED" : "matched";
+            var request = line.Key;
+            var count = line.Count();
             output.AppendLine(CultureInfo.InvariantCulture,
-                $"  {request.Method} {test.Redact(request.Url)} -> {entry.ResponseMessage?.StatusCode} ({matched}) {Truncate(test.Redact(request.Body ?? string.Empty))}");
+                $"  {request.Method} {test.Redact(request.Url)} -> {request.StatusCode} ({(request.Matched ? "matched" : "UNMATCHED")}){(count > 1 ? $" x{count}" : "")} {Truncate(test.Redact(request.Body ?? string.Empty))}");
         }
 
         return output.ToString().TrimEnd();

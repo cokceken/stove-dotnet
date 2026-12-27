@@ -32,10 +32,20 @@ public sealed partial class PathTemplate
     /// <summary>Placeholder names in the order they appear.</summary>
     public IReadOnlyList<string> ParameterNames { get; }
 
-    /// <summary>Parses a template. Parsed templates are cached.</summary>
+    /// <summary>
+    /// Parses a template. Parsed templates are cached. A template that no request path can match, because it has a query
+    /// string or does not start with <c>/</c>, is an error.
+    /// </summary>
     public static PathTemplate Parse(string template)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(template);
+        if (!LooksLikePath().IsMatch(template))
+        {
+            throw new ArgumentException(
+                $"'{template}' can never match a request path. A path starts with '/' and has no query string or fragment; "
+                + "to match on query parameters use Stub(r => r.WithPath(...).WithParam(...), ...) or RecordedRequest.Query.", nameof(template));
+        }
+
         lock (Cache)
         {
             if (!Cache.TryGetValue(template, out var parsed))
@@ -100,6 +110,10 @@ public sealed partial class PathTemplate
     // Regex group names must be identifiers; OpenAPI parameter names may contain '-' or '.'.
     private static string GroupName(string parameterName) =>
         "p_" + string.Concat(parameterName.Select(c => char.IsLetterOrDigit(c) ? c.ToString() : $"_{(int)c}_"));
+
+    // Starts with '/', or with a {name+} placeholder that can match it. Placeholder names may contain anything.
+    [GeneratedRegex(@"^(?:/|\{[^{}+]+\+\})(?:\{[^{}]*\}|[^?#])*$")]
+    private static partial Regex LooksLikePath();
 
     [GeneratedRegex(@"\{(?<name>[^{}+]+)(?<greedy>\+)?\}")]
     private static partial Regex Placeholder();

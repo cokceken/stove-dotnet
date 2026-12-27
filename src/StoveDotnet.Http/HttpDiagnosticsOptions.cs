@@ -5,6 +5,8 @@ namespace StoveDotnet.Http;
 /// <summary>Controls diagnostic text only; never changes the request, RawBody or response headers.</summary>
 public sealed class HttpDiagnosticsOptions
 {
+    private const int RedactionMargin = 4096;
+
     /// <summary>Maximum number of body characters shown. Defaults to 2048.</summary>
     public int MaxBodyLength { get; set; } = 2048;
     /// <summary>Opt in to buffering request content for diagnostics. Leave false for streaming or binary uploads.</summary>
@@ -22,10 +24,16 @@ public sealed class HttpDiagnosticsOptions
     /// <summary>Rewrites the response body before it is shown.</summary>
     public Func<string, string>? RedactResponseBody { get; set; }
 
-    internal string Body(string body, bool request = false)
+    internal string Body(string body, Func<string, string>? environmentRedaction = null, bool request = false)
     {
         var safe = Apply(request ? RedactRequestBody : RedactResponseBody, body);
         var limit = Math.Max(0, MaxBodyLength);
+        if (environmentRedaction is not null)
+        {
+            // Redact before the cut, which could split a value beyond recognition. The margin keeps large bodies cheap.
+            safe = environmentRedaction(safe.Length - RedactionMargin > limit ? safe[..(limit + RedactionMargin)] : safe);
+        }
+
         return safe.Length <= limit ? safe : safe[..limit] + "… [truncated]";
     }
 

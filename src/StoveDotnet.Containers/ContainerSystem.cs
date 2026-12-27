@@ -73,6 +73,8 @@ public sealed class ContainerSystem(string? name, ContainerOptions options)
             catch { logs = "[container logs unavailable]"; }
             try { logs = Options.RedactLogs is { } redact ? redact(logs) ?? "[redacted]" : logs; }
             catch { logs = "[redaction failed]"; }
+            // Before the cut: it can remove the name that marks a value as a secret.
+            logs = test.Redact(logs);
             var limit = Math.Max(0, Options.MaxLogLength);
             if (logs.Length > limit) logs = "[truncated] …" + logs[^limit..];
             content += $"\nShared container logs (not test-correlated):\n{logs}";

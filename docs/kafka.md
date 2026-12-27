@@ -35,8 +35,9 @@ application/test clients. Map settings to the application's actual keys; Stove d
 Managed security configures the external listener. Broker/controller traffic and the managed registry's connection
 use plaintext inside the private Docker network. This is a local test topology, with certificate enforcement on the
 application/Stove connection. `ConfigureContainer` can customize the topology; `ConfigureClient` customizes native
-client options, with explicit `Security` settings applied afterward. Selecting `Plaintext` overrides a transport
-previously set only through `ConfigureClient`.
+client options, and `Security` is applied afterward. The default, `Plaintext`, keeps a `SecurityProtocol` set in
+`ConfigureClient`, so a broker that needs SASL is configured there. Combined with `Tls` or `MutualTls`, SASL settings
+from `ConfigureClient` give SASL over TLS.
 
 ## Schema Registry
 

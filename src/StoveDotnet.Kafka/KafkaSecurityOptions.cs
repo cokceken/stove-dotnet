@@ -57,12 +57,22 @@ public sealed class KafkaSecurityOptions
         }
     }
 
-    /// <summary>Applies the selected transport to an application or test Kafka client. Hostname verification stays enabled.</summary>
+    /// <summary>
+    /// Applies the selected transport to an application or test Kafka client. Hostname verification stays enabled. SASL
+    /// already configured on the client is kept, over TLS when a TLS mode is selected; <see
+    /// cref="KafkaSecurityMode.Plaintext"/>, the default, leaves a protocol set on the client as it is.
+    /// </summary>
     public void ApplyTo(ClientConfig config)
     {
         ArgumentNullException.ThrowIfNull(config);
-        config.SecurityProtocol = Mode == KafkaSecurityMode.Plaintext ? SecurityProtocol.Plaintext : SecurityProtocol.Ssl;
-        if (Mode == KafkaSecurityMode.Plaintext) return;
+        if (Mode == KafkaSecurityMode.Plaintext)
+        {
+            config.SecurityProtocol ??= SecurityProtocol.Plaintext;
+            return;
+        }
+
+        config.SecurityProtocol = config.SecurityProtocol is SecurityProtocol.SaslPlaintext or SecurityProtocol.SaslSsl
+            ? SecurityProtocol.SaslSsl : SecurityProtocol.Ssl;
         config.SslCaLocation = CaCertificateLocation;
         config.EnableSslCertificateVerification = true;
         config.SslEndpointIdentificationAlgorithm = SslEndpointIdentificationAlgorithm.Https;

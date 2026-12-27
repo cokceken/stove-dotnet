@@ -65,7 +65,12 @@ public Task Marks_order_paid_when_payment_completed_is_consumed() => stove.Test(
     operation they prove the call was part of it. For work the application does in the background, pass `within`: the
     first then waits for the calls to arrive, the second watches the whole interval.
   - `path` is an exact path or an OpenAPI template: `/stock/{productId}`, or `/{bucket}/{key+}` for the rest of the path.
+    It starts with `/` and has no query string: any query matches. To match on one, use `Stub` with `WithParam`, or
+    check `RecordedRequest.Query`.
   - `Server` gives raw access.
+  - The server listens on `127.0.0.1` only. If an application in a container has to call it, set
+    `o.ConfigureSettings = s => s.Urls = ["http://*:0"]` and give the container the host's address, such as
+    `host.docker.internal`, with the exposed `Port`.
   - Stubs created in a test are removed when the test ends.
 - **Telemetry:** `Spans()`, `Logs()`, `ShouldContainSpan(predicate)`, `ShouldNotHaveFailedSpans()`, `RenderTree()`.
 

@@ -5,7 +5,6 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 
@@ -95,9 +94,11 @@ public sealed class OidcSystem(string? name, OidcOptions options)
         ArgumentNullException.ThrowIfNull(Options.TimeProvider);
         _rsa = RSA.Create(2048);
         _foreign = RSA.Create(2048);
-        var builder = WebApplication.CreateSlimBuilder();
-        builder.Logging.ClearProviders();
-        builder.WebHost.UseKestrel().UseUrls("http://127.0.0.1:0");
+        // The empty builder reads no configuration. The others would load the appsettings.json that the application under
+        // test brings into the test output, with its endpoints and allowed hosts, and the ASPNETCORE_ variables.
+        var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions());
+        builder.Services.AddRoutingCore();
+        builder.WebHost.UseKestrelCore().UseUrls("http://127.0.0.1:0");
         _server = builder.Build();
         var parameters = _rsa.ExportParameters(false);
         _server.MapGet("/.well-known/openid-configuration", () => Results.Json(new
